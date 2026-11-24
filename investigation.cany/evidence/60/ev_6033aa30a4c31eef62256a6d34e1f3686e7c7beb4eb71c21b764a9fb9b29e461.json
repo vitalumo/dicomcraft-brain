@@ -1,0 +1,766 @@
+{
+  "id": "ev_6033aa30a4c31eef62256a6d34e1f3686e7c7beb4eb71c21b764a9fb9b29e461",
+  "subject": {
+    "kind": "website",
+    "name": "http://127.0.0.1:62398/"
+  },
+  "operation": "web_site_capture",
+  "params": {
+    "include_html": false,
+    "max_height": 12000,
+    "noise_pass": false,
+    "visitor_view": false,
+    "widths": [
+      1440,
+      768,
+      390
+    ]
+  },
+  "result": {
+    "counts": {
+      "forms": 1,
+      "headings": 0,
+      "images": 0,
+      "links": 0,
+      "outline": 6
+    },
+    "design": {
+      "backgrounds": [
+        {
+          "count": 2,
+          "value": "#ffffff80"
+        },
+        {
+          "count": 1,
+          "value": "#ffffff"
+        },
+        {
+          "count": 1,
+          "value": "#2a2e35"
+        },
+        {
+          "count": 1,
+          "value": "#ffffffcc"
+        },
+        {
+          "count": 1,
+          "value": "#f0f0f0"
+        },
+        {
+          "count": 1,
+          "value": "#dddee0"
+        }
+      ],
+      "css_variables": {
+        "--c-check-bg": "#dddee0",
+        "--c-check-frame": "#babcc3",
+        "--c-disabled-text": "#8d8d8d",
+        "--c-error": "#fc5356",
+        "--c-input-bg": "rgba(255, 255, 255, .5)",
+        "--c-input-border": "#c4c4c4",
+        "--c-placeholder": "#a6a6a6",
+        "--c-primary": "#1c90fb",
+        "--c-text": "#000000",
+        "--c-title": "#2e3645",
+        "--c-white": "#ffffff",
+        "--c-white-70": "rgba(255, 255, 255, .7)",
+        "--c-white-80": "rgba(255, 255, 255, .8)",
+        "--font": "NotoSans, \"Noto Sans KR\", \"Malgun Gothic\", \"MS PGothic\", 돋움, Dotum, Helvetica, \"Apple SD Gothic Neo\", sans-serif",
+        "--grad-btn": "linear-gradient(90deg, #00aaff 4%, #8168ff 95%)",
+        "--grad-btn-hover": "linear-gradient(90deg, #0084f4 4%, #654ae8 95%)",
+        "--panel-w": "445px",
+        "--radius-btn": "10px",
+        "--radius-check": "3px",
+        "--radius-input": "50px",
+        "--shadow-btn": "0 3px 15px 0 rgba(61, 69, 86, .27)"
+      },
+      "font_faces": [
+        {
+          "family": "Noto Sans KR",
+          "status": "unloaded",
+          "style": "normal",
+          "weight": "300"
+        },
+        {
+          "family": "Noto Sans KR",
+          "status": "unloaded",
+          "style": "normal",
+          "weight": "300"
+        },
+        {
+          "family": "Noto Sans KR",
+          "status": "unloaded",
+          "style": "normal",
+          "weight": "300"
+        },
+        {
+          "family": "Noto Sans KR",
+          "status": "unloaded",
+          "style": "normal",
+          "weight": "300"
+        },
+        {
+          "family": "Noto Sans KR",
+          "status": "unloaded",
+          "style": "normal",
+          "weight": "300"
+        },
+        {
+          "family": "Noto Sans KR",
+          "status": "unloaded",
+          "style": "normal",
+          "weight": "300"
+        },
+        {
+          "family": "Noto Sans KR",
+          "status": "unloaded",
+          "style": "normal",
+          "weight": "300"
+        },
+        {
+          "family": "Noto Sans KR",
+          "status": "unloaded",
+          "style": "normal",
+          "weight": "300"
+        },
+        {
+          "family": "Noto Sans KR",
+          "status": "unloaded",
+          "style": "normal",
+          "weight": "300"
+        },
+        {
+          "family": "Noto Sans KR",
+          "status": "unloaded",
+          "style": "normal",
+          "weight": "300"
+        },
+        {
+          "family": "Noto Sans KR",
+          "status": "unloaded",
+          "style": "normal",
+          "weight": "300"
+        },
+        {
+          "family": "Noto Sans KR",
+          "status": "unloaded",
+          "style": "normal",
+          "weight": "300"
+        },
+        {
+          "family": "Noto Sans KR",
+          "status": "unloaded",
+          "style": "normal",
+          "weight": "300"
+        },
+        {
+          "family": "Noto Sans KR",
+          "status": "unloaded",
+          "style": "normal",
+          "weight": "300"
+        },
+        {
+          "family": "Noto Sans KR",
+          "status": "unloaded",
+          "style": "normal",
+          "weight": "300"
+        },
+        {
+          "family": "Noto Sans KR",
+          "status": "unloaded",
+          "style": "normal",
+          "weight": "300"
+        },
+        {
+          "family": "Noto Sans KR",
+          "status": "unloaded",
+          "style": "normal",
+          "weight": "300"
+        },
+        {
+          "family": "Noto Sans KR",
+          "status": "unloaded",
+          "style": "normal",
+          "weight": "300"
+        },
+        {
+          "family": "Noto Sans KR",
+          "status": "unloaded",
+          "style": "normal",
+          "weight": "300"
+        },
+        {
+          "family": "Noto Sans KR",
+          "status": "unloaded",
+          "style": "normal",
+          "weight": "300"
+        },
+        {
+          "family": "Noto Sans KR",
+          "status": "unloaded",
+          "style": "normal",
+          "weight": "300"
+        },
+        {
+          "family": "Noto Sans KR",
+          "status": "unloaded",
+          "style": "normal",
+          "weight": "300"
+        },
+        {
+          "family": "Noto Sans KR",
+          "status": "unloaded",
+          "style": "normal",
+          "weight": "300"
+        },
+        {
+          "family": "Noto Sans KR",
+          "status": "unloaded",
+          "style": "normal",
+          "weight": "300"
+        },
+        {
+          "family": "Noto Sans KR",
+          "status": "unloaded",
+          "style": "normal",
+          "weight": "300"
+        },
+        {
+          "family": "Noto Sans KR",
+          "status": "unloaded",
+          "style": "normal",
+          "weight": "300"
+        },
+        {
+          "family": "Noto Sans KR",
+          "status": "unloaded",
+          "style": "normal",
+          "weight": "300"
+        },
+        {
+          "family": "Noto Sans KR",
+          "status": "unloaded",
+          "style": "normal",
+          "weight": "300"
+        },
+        {
+          "family": "Noto Sans KR",
+          "status": "unloaded",
+          "style": "normal",
+          "weight": "300"
+        },
+        {
+          "family": "Noto Sans KR",
+          "status": "unloaded",
+          "style": "normal",
+          "weight": "300"
+        },
+        {
+          "family": "Noto Sans KR",
+          "status": "unloaded",
+          "style": "normal",
+          "weight": "300"
+        },
+        {
+          "family": "Noto Sans KR",
+          "status": "unloaded",
+          "style": "normal",
+          "weight": "300"
+        },
+        {
+          "family": "Noto Sans KR",
+          "status": "unloaded",
+          "style": "normal",
+          "weight": "300"
+        },
+        {
+          "family": "Noto Sans KR",
+          "status": "unloaded",
+          "style": "normal",
+          "weight": "300"
+        },
+        {
+          "family": "Noto Sans KR",
+          "status": "unloaded",
+          "style": "normal",
+          "weight": "300"
+        },
+        {
+          "family": "Noto Sans KR",
+          "status": "unloaded",
+          "style": "normal",
+          "weight": "300"
+        },
+        {
+          "family": "Noto Sans KR",
+          "status": "unloaded",
+          "style": "normal",
+          "weight": "300"
+        },
+        {
+          "family": "Noto Sans KR",
+          "status": "unloaded",
+          "style": "normal",
+          "weight": "300"
+        },
+        {
+          "family": "Noto Sans KR",
+          "status": "unloaded",
+          "style": "normal",
+          "weight": "300"
+        },
+        {
+          "family": "Noto Sans KR",
+          "status": "unloaded",
+          "style": "normal",
+          "weight": "300"
+        },
+        {
+          "family": "Noto Sans KR",
+          "status": "unloaded",
+          "style": "normal",
+          "weight": "300"
+        },
+        {
+          "family": "Noto Sans KR",
+          "status": "unloaded",
+          "style": "normal",
+          "weight": "300"
+        },
+        {
+          "family": "Noto Sans KR",
+          "status": "unloaded",
+          "style": "normal",
+          "weight": "300"
+        },
+        {
+          "family": "Noto Sans KR",
+          "status": "unloaded",
+          "style": "normal",
+          "weight": "300"
+        },
+        {
+          "family": "Noto Sans KR",
+          "status": "unloaded",
+          "style": "normal",
+          "weight": "300"
+        },
+        {
+          "family": "Noto Sans KR",
+          "status": "unloaded",
+          "style": "normal",
+          "weight": "300"
+        },
+        {
+          "family": "Noto Sans KR",
+          "status": "unloaded",
+          "style": "normal",
+          "weight": "300"
+        },
+        {
+          "family": "Noto Sans KR",
+          "status": "unloaded",
+          "style": "normal",
+          "weight": "300"
+        },
+        {
+          "family": "Noto Sans KR",
+          "status": "unloaded",
+          "style": "normal",
+          "weight": "300"
+        },
+        {
+          "family": "Noto Sans KR",
+          "status": "unloaded",
+          "style": "normal",
+          "weight": "300"
+        },
+        {
+          "family": "Noto Sans KR",
+          "status": "unloaded",
+          "style": "normal",
+          "weight": "300"
+        },
+        {
+          "family": "Noto Sans KR",
+          "status": "unloaded",
+          "style": "normal",
+          "weight": "300"
+        },
+        {
+          "family": "Noto Sans KR",
+          "status": "unloaded",
+          "style": "normal",
+          "weight": "300"
+        },
+        {
+          "family": "Noto Sans KR",
+          "status": "unloaded",
+          "style": "normal",
+          "weight": "300"
+        },
+        {
+          "family": "Noto Sans KR",
+          "status": "unloaded",
+          "style": "normal",
+          "weight": "300"
+        },
+        {
+          "family": "Noto Sans KR",
+          "status": "unloaded",
+          "style": "normal",
+          "weight": "300"
+        },
+        {
+          "family": "Noto Sans KR",
+          "status": "unloaded",
+          "style": "normal",
+          "weight": "300"
+        },
+        {
+          "family": "Noto Sans KR",
+          "status": "unloaded",
+          "style": "normal",
+          "weight": "300"
+        },
+        {
+          "family": "Noto Sans KR",
+          "status": "unloaded",
+          "style": "normal",
+          "weight": "300"
+        },
+        {
+          "family": "Noto Sans KR",
+          "status": "unloaded",
+          "style": "normal",
+          "weight": "300"
+        },
+        {
+          "family": "Noto Sans KR",
+          "status": "unloaded",
+          "style": "normal",
+          "weight": "300"
+        },
+        {
+          "family": "Noto Sans KR",
+          "status": "unloaded",
+          "style": "normal",
+          "weight": "300"
+        },
+        {
+          "family": "Noto Sans KR",
+          "status": "unloaded",
+          "style": "normal",
+          "weight": "300"
+        },
+        {
+          "family": "Noto Sans KR",
+          "status": "unloaded",
+          "style": "normal",
+          "weight": "300"
+        },
+        {
+          "family": "Noto Sans KR",
+          "status": "unloaded",
+          "style": "normal",
+          "weight": "300"
+        },
+        {
+          "family": "Noto Sans KR",
+          "status": "unloaded",
+          "style": "normal",
+          "weight": "300"
+        },
+        {
+          "family": "Noto Sans KR",
+          "status": "unloaded",
+          "style": "normal",
+          "weight": "300"
+        },
+        {
+          "family": "Noto Sans KR",
+          "status": "unloaded",
+          "style": "normal",
+          "weight": "300"
+        },
+        {
+          "family": "Noto Sans KR",
+          "status": "unloaded",
+          "style": "normal",
+          "weight": "300"
+        },
+        {
+          "family": "Noto Sans KR",
+          "status": "unloaded",
+          "style": "normal",
+          "weight": "300"
+        },
+        {
+          "family": "Noto Sans KR",
+          "status": "unloaded",
+          "style": "normal",
+          "weight": "300"
+        },
+        {
+          "family": "Noto Sans KR",
+          "status": "unloaded",
+          "style": "normal",
+          "weight": "300"
+        },
+        {
+          "family": "Noto Sans KR",
+          "status": "unloaded",
+          "style": "normal",
+          "weight": "300"
+        },
+        {
+          "family": "Noto Sans KR",
+          "status": "unloaded",
+          "style": "normal",
+          "weight": "300"
+        },
+        {
+          "family": "Noto Sans KR",
+          "status": "unloaded",
+          "style": "normal",
+          "weight": "300"
+        },
+        {
+          "family": "Noto Sans KR",
+          "status": "unloaded",
+          "style": "normal",
+          "weight": "300"
+        },
+        {
+          "family": "Noto Sans KR",
+          "status": "unloaded",
+          "style": "normal",
+          "weight": "300"
+        },
+        {
+          "family": "Noto Sans KR",
+          "status": "unloaded",
+          "style": "normal",
+          "weight": "300"
+        },
+        {
+          "family": "Noto Sans KR",
+          "status": "unloaded",
+          "style": "normal",
+          "weight": "300"
+        },
+        {
+          "family": "Noto Sans KR",
+          "status": "unloaded",
+          "style": "normal",
+          "weight": "300"
+        }
+      ],
+      "font_sizes": [
+        {
+          "count": 1,
+          "value": "27px"
+        },
+        {
+          "count": 1,
+          "value": "7.4px"
+        },
+        {
+          "count": 1,
+          "value": "32px"
+        },
+        {
+          "count": 1,
+          "value": "16px"
+        },
+        {
+          "count": 1,
+          "value": "24px"
+        },
+        {
+          "count": 1,
+          "value": "18px"
+        },
+        {
+          "count": 1,
+          "value": "14px"
+        },
+        {
+          "count": 1,
+          "value": "12px"
+        }
+      ],
+      "font_weights": [
+        {
+          "count": 4,
+          "value": "400"
+        },
+        {
+          "count": 4,
+          "value": "700"
+        }
+      ],
+      "fonts": [
+        {
+          "count": 6,
+          "value": "NotoSans, \"Noto Sans KR\", \"Malgun Gothic\", \"MS PGothic\", 돋움, Dotum, Helvetica, \"Apple SD Gothic Neo\", sans-serif"
+        },
+        {
+          "count": 2,
+          "value": "\"Noto Sans KR\", sans-serif"
+        }
+      ],
+      "max_widths": [
+        {
+          "count": 1,
+          "value": "247px"
+        }
+      ],
+      "radii": [
+        {
+          "count": 6,
+          "value": "50px"
+        },
+        {
+          "count": 1,
+          "value": "10px"
+        },
+        {
+          "count": 1,
+          "value": "3px"
+        }
+      ],
+      "shadows": [
+        {
+          "count": 1,
+          "value": "rgba(61, 69, 86, 0.27) 0px 3px 15px 0px"
+        }
+      ],
+      "spacing": [
+        {
+          "count": 4,
+          "value": "25px"
+        },
+        {
+          "count": 2,
+          "value": "20px"
+        },
+        {
+          "count": 2,
+          "value": "14px"
+        },
+        {
+          "count": 1,
+          "value": "45px"
+        },
+        {
+          "count": 1,
+          "value": "70px"
+        },
+        {
+          "count": 1,
+          "value": "35px"
+        },
+        {
+          "count": 1,
+          "value": "10px"
+        },
+        {
+          "count": 1,
+          "value": "15px"
+        },
+        {
+          "count": 1,
+          "value": "-8px"
+        }
+      ],
+      "text_colors": [
+        {
+          "count": 3,
+          "value": "#000000"
+        },
+        {
+          "count": 3,
+          "value": "#ffffff"
+        },
+        {
+          "count": 1,
+          "value": "#2e3645"
+        },
+        {
+          "count": 1,
+          "value": "#ffffffb3"
+        }
+      ]
+    },
+    "files": [
+      "README.md",
+      "capture.json"
+    ],
+    "html_bytes": 0,
+    "output_directory": "D:\\dat1\\ep\\checks\\round-0",
+    "screenshots": [
+      {
+        "css_width": 1440,
+        "cut": false,
+        "file": "screenshot-1440.png",
+        "height": 900,
+        "sha256": "de597ecd157bb125b7d2201125f6e2ff853c119fdf596e3644db33823c331a21",
+        "width": 1440
+      },
+      {
+        "css_width": 768,
+        "cut": false,
+        "file": "screenshot-768.png",
+        "height": 900,
+        "sha256": "d8e60ca5151b864467677b64630618ab72b337a8c47f27ea9a2ba65a8b0bb952",
+        "width": 768
+      },
+      {
+        "css_width": 390,
+        "cut": false,
+        "file": "screenshot-390.png",
+        "height": 900,
+        "sha256": "da88e767adbad54ad3f6c4851c5129e468a6effe810ad72daa93508460ed1a16",
+        "width": 390
+      }
+    ],
+    "title": "그룹웨어 로그인",
+    "url": "http://127.0.0.1:62398/#/login"
+  },
+  "summary": "Captured http://127.0.0.1:62398/: 3 screenshot(s), 6 outline items, 0 headings, 0 images, 0 links, 1 forms → D:\\dat1\\ep\\checks\\round-0.",
+  "confidence": "observed",
+  "authority": "our-run",
+  "environment": {
+    "clean_room": false,
+    "engine": "cdp",
+    "engine_version": "1.3",
+    "host": "windows-x86_64"
+  },
+  "limitations": [
+    {
+      "code": "one_state",
+      "message": "One state of the page: menus, dialogs and content behind interactions are not opened."
+    },
+    {
+      "code": "cross_origin_css",
+      "message": "CSS custom properties and breakpoints from cross-origin stylesheets can't be read."
+    }
+  ],
+  "coverage": {
+    "status": "complete",
+    "examined": 3,
+    "total": 3
+  },
+  "locations": [
+    {
+      "kind": "url",
+      "value": "http://127.0.0.1:62398/"
+    },
+    {
+      "kind": "path",
+      "value": "D:\\dat1\\ep\\checks\\round-0"
+    }
+  ],
+  "links": []
+}

@@ -1,0 +1,14 @@
+{
+  "id": "unk_798be95c5e64ebca",
+  "revision": 1,
+  "question": "The original's W/L preset values, mouse W/L speed and wheel step are not in the program (presets live in its database); the rebuild uses common CT values.",
+  "severity": "low",
+  "domain": "display",
+  "status": "open",
+  "probes": [
+    "Read the W/L preset table from the original's local database (DataBase folder)",
+    "Ask the person which presets they use"
+  ],
+  "evidence_for": [],
+  "evidence_against": []
+}

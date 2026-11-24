@@ -1,0 +1,9 @@
+# The GNU linker cannot open object files under a non-ASCII folder (this project lives under "문서"),
+# so build output goes to an ASCII-only folder.
+[build]
+target-dir = "C:/Users/BUMIN/cargo-target/pacsplusdv"
+
+# Some crates use raw-dylib imports, which need dlltool plus an assembler next to it.
+# The Rust GNU toolchain lacks the assembler, so use the w64devkit binutils.
+[target.x86_64-pc-windows-gnu]
+rustflags = ["-C", "dlltool=C:/Users/BUMIN/devtools/w64devkit/bin/dlltool.exe"]

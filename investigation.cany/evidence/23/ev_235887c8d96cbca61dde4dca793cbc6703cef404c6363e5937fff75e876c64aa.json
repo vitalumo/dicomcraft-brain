@@ -1,0 +1,157 @@
+{
+  "id": "ev_235887c8d96cbca61dde4dca793cbc6703cef404c6363e5937fff75e876c64aa",
+  "subject": {
+    "kind": "pe",
+    "sha256": "82ca1ac18a457964193614cb4b0908396ae21d37a8d6fda5a6cffc641e37007e",
+    "name": "mDicom.exe"
+  },
+  "operation": "native_strings_find",
+  "params": {
+    "case_sensitive": false,
+    "limit": 150,
+    "mode": "regex",
+    "offset": 0,
+    "pattern": "\\n(Ruler|Length|Angle|Cobb|Rectangle|Ellipse|Polygon|Freehand|Arrow|Text|Point|Magnif|Zoom|Pan|Window|Invert|Rotate|Flip|Export|Copy|Probe|Cine|Play|Sync|Reference|Scout|Crop|Sharpen|Smooth|Fit|Actual|Pseudo|Color|MPR|Measure)[^\\n]{0,30}$"
+  },
+  "result": {
+    "matches": [
+      {
+        "address": "0x141d009f0",
+        "references": [],
+        "section": ".rsrc",
+        "text": "Measure Rectangle\nRectangle"
+      },
+      {
+        "address": "0x141d00aea",
+        "references": [],
+        "section": ".rsrc",
+        "text": "Measure Angle\nAngle"
+      },
+      {
+        "address": "0x141d00b12",
+        "references": [],
+        "section": ".rsrc",
+        "text": "Measure Ellipse\nEllipse"
+      },
+      {
+        "address": "0x141d019e4",
+        "references": [],
+        "section": ".rsrc",
+        "text": "CShow / hide the DICOM Browser Bar\nShow / hide the DICOM Browser Bar1Export DICOM images to video file\nExport to video"
+      },
+      {
+        "address": "0x141d01b7e",
+        "references": [],
+        "section": ".rsrc",
+        "text": "Invert current image\nInvert0Apply standard blur filter on current image\nBlur&Apply sharpen on current image\nSharpen"
+      },
+      {
+        "address": "0x141d02190",
+        "references": [],
+        "section": ".rsrc",
+        "text": ";Show/hide measurement and annotation\nMeasure and annotation"
+      },
+      {
+        "address": "0x141d02b78",
+        "references": [],
+        "section": ".rsrc",
+        "text": "Play/Pause cine\nPlay/Pause"
+      },
+      {
+        "address": "0x141d02c42",
+        "references": [],
+        "section": ".rsrc",
+        "text": "\nZoom"
+      },
+      {
+        "address": "0x141d02e32",
+        "references": [],
+        "section": ".rsrc",
+        "text": ">Show measure and annotate options\nMeasure and annotate options"
+      },
+      {
+        "address": "0x141d02eb2",
+        "references": [],
+        "section": ".rsrc",
+        "text": "Refresh DICOM browser\nRefresh-Scan for DICOM images from CD/DVD\nOpen CD/DVD=Show or hide the DICOM browser pane\nToggle DICOM browser pane+Export images to DICOM file\nExport to DICOM"
+      },
+      {
+        "address": "0x141d03f6e",
+        "references": [],
+        "section": ".rsrc",
+        "text": "DShow or hide the Network activity pane \nToggle Network activity pane4Multiplanar reconstruction of the current series\nMPR"
+      },
+      {
+        "address": "0x141d05c4e",
+        "references": [],
+        "section": ".rsrc",
+        "text": "1Copy current image to a folder\nCopy current image"
+      },
+      {
+        "address": "0x141d0643c",
+        "references": [],
+        "section": ".rsrc",
+        "text": "2Export DICOM tags to text file\nExport to text file"
+      },
+      {
+        "address": "0x141d07252",
+        "references": [],
+        "section": ".rsrc",
+        "text": "<Show or hide current cross-reference lines\nShow current line?Show or hide boundary cross-reference lines\nShow boundary linesGShow or hide intermediate cross-reference lines\nShow intermediate lines<Turn on/off synchronization by slice position\nSlice position(Turn on/off synchronization by zoom\nZoom2Turn on/off synchronization by windowing\nWindowingGTurn on/off synchronization from same study\nSync series from same studyUTurn on/off synchronization from different studies\nSync series from different studies"
+      },
+      {
+        "address": "0x141d0a06c",
+        "references": [],
+        "section": ".rsrc",
+        "text": "Rectangle Tool\nRectangle"
+      },
+      {
+        "address": "0x141d0a09e",
+        "references": [],
+        "section": ".rsrc",
+        "text": "Ellipse Tools\nEllipse"
+      },
+      {
+        "address": "0x141d0a0ca",
+        "references": [],
+        "section": ".rsrc",
+        "text": "Copy Tool\nCopy"
+      },
+      {
+        "address": "0x141d0a310",
+        "references": [],
+        "section": ".rsrc",
+        "text": "Zoom In\nZoom In"
+      },
+      {
+        "address": "0x141d0a330",
+        "references": [],
+        "section": ".rsrc",
+        "text": "Zoom Out\nZoom Out"
+      }
+    ],
+    "total": 19
+  },
+  "summary": "19 strings match \"\\n(Ruler|Length|Angle|Cobb|Rectangle|Ellipse|Polygon|Freehand|Arrow|Text|Point|Magnif|Zoom|Pan|Window|Invert|Rotate|Flip|Export|Copy|Probe|Cine|Play|Sync|Reference|Scout|Crop|Sharpen|Smooth|Fit|Actual|Pseudo|Color|MPR|Measure)[^\\n]{0,30}$\".",
+  "confidence": "observed",
+  "authority": "original-files",
+  "environment": {
+    "clean_room": false,
+    "engine": "builtin",
+    "engine_version": "0.6.1",
+    "host": "windows-x86_64"
+  },
+  "limitations": [
+    {
+      "code": "data_sections_only",
+      "message": "only strings stored in the file are searched (absence is not proof)"
+    }
+  ],
+  "coverage": {
+    "status": "complete",
+    "examined": 19,
+    "total": 19
+  },
+  "locations": [],
+  "links": []
+}

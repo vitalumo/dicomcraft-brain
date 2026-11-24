@@ -1,0 +1,194 @@
+{
+  "id": "ev_e94ba8feae07075297d449d3d72b3138dac5e69368106f09b0828b5384154c49",
+  "subject": {
+    "kind": "pe",
+    "sha256": "58422686a1e2d85b457e40e05306a773aaa6f1015652f80c5045fc15bfe0c49c",
+    "name": "dicom-viewer.exe"
+  },
+  "operation": "native_pe_resources_list",
+  "params": {
+    "max_entries": 40,
+    "path": "C:\\Users\\BUMIN\\cargo-target\\pacsplusdv\\release\\dicom-viewer.exe"
+  },
+  "result": {
+    "entries": [
+      {
+        "codepage": 0,
+        "file_offset": 15086560,
+        "language": 1033,
+        "name": "1",
+        "rva": "0xe6b7e0",
+        "sha256": "8ad363fe4f48b51831d8e825aa7b72a1e70681295c349468b8c8b03ba32a3c6f",
+        "size": 104,
+        "type": "RT_GROUP_ICON"
+      },
+      {
+        "codepage": 0,
+        "file_offset": 15035912,
+        "language": 1033,
+        "name": "1",
+        "rva": "0xe5f208",
+        "sha256": "c00ebdd6bb19f26d3c0827565f3767a0210ab06fdeeedd5ca8e554342b04114d",
+        "size": 885,
+        "type": "RT_ICON"
+      },
+      {
+        "codepage": 0,
+        "file_offset": 15036800,
+        "language": 1033,
+        "name": "2",
+        "rva": "0xe5f580",
+        "sha256": "d921d675158cc731c6966bbf00d1a2e2fa5489b681e652a054cb501b7abc625a",
+        "size": 1553,
+        "type": "RT_ICON"
+      },
+      {
+        "codepage": 0,
+        "file_offset": 15038360,
+        "language": 1033,
+        "name": "3",
+        "rva": "0xe5fb98",
+        "sha256": "73c88185bf88d9cf6ca367755e161644732c11e9a9c06a982a95fb17f535cce3",
+        "size": 2204,
+        "type": "RT_ICON"
+      },
+      {
+        "codepage": 0,
+        "file_offset": 15040568,
+        "language": 1033,
+        "name": "4",
+        "rva": "0xe60438",
+        "sha256": "b25a2521760b09d2de04e7aeeb6c5162ea3daaff70d98590e2239b9b7179137a",
+        "size": 3658,
+        "type": "RT_ICON"
+      },
+      {
+        "codepage": 0,
+        "file_offset": 15044232,
+        "language": 1033,
+        "name": "5",
+        "rva": "0xe61288",
+        "sha256": "1e9dbe1f5621fa317660b346953044fa6b02325a9d97211eef3b07aa274e19d0",
+        "size": 5106,
+        "type": "RT_ICON"
+      },
+      {
+        "codepage": 0,
+        "file_offset": 15049344,
+        "language": 1033,
+        "name": "6",
+        "rva": "0xe62680",
+        "sha256": "1a478cf6e38204154511a1f4b49680e02dadfbadc0b942d8e0af62eb5f2b38ea",
+        "size": 11976,
+        "type": "RT_ICON"
+      },
+      {
+        "codepage": 0,
+        "file_offset": 15061320,
+        "language": 1033,
+        "name": "7",
+        "rva": "0xe65548",
+        "sha256": "358865ecfcc03a115371a5196b1fbb484075640d80791a6a0619eab0ef2949cd",
+        "size": 25238,
+        "type": "RT_ICON"
+      },
+      {
+        "codepage": 0,
+        "file_offset": 15086664,
+        "language": 1033,
+        "name": "1",
+        "rva": "0xe6b848",
+        "sha256": "3d9fb98f3c0e3c3df067f826f44f7ea813452bb38cffa2d5cc33bb166465dd64",
+        "size": 672,
+        "type": "RT_VERSION"
+      }
+    ],
+    "icon_groups": [
+      {
+        "icons": [
+          {
+            "bit_count": 32,
+            "bytes": 885,
+            "height": 16,
+            "icon_id": 1,
+            "width": 16
+          },
+          {
+            "bit_count": 32,
+            "bytes": 1553,
+            "height": 24,
+            "icon_id": 2,
+            "width": 24
+          },
+          {
+            "bit_count": 32,
+            "bytes": 2204,
+            "height": 32,
+            "icon_id": 3,
+            "width": 32
+          },
+          {
+            "bit_count": 32,
+            "bytes": 3658,
+            "height": 48,
+            "icon_id": 4,
+            "width": 48
+          },
+          {
+            "bit_count": 32,
+            "bytes": 5106,
+            "height": 64,
+            "icon_id": 5,
+            "width": 64
+          },
+          {
+            "bit_count": 32,
+            "bytes": 11976,
+            "height": 128,
+            "icon_id": 6,
+            "width": 128
+          },
+          {
+            "bit_count": 32,
+            "bytes": 25238,
+            "height": 256,
+            "icon_id": 7,
+            "width": 256
+          }
+        ],
+        "name": "1"
+      }
+    ],
+    "manifest": null,
+    "truncated": false,
+    "version": {
+      "file_version": "1.0.0.0",
+      "product_version": "1.0.0.0",
+      "strings": {
+        "Comments": "Not a certified medical device. Analysis module for research use.",
+        "FileDescription": "DICOM Viewer",
+        "FileVersion": "1.0.0",
+        "OriginalFilename": "dicom-viewer.exe",
+        "ProductName": "DICOM Viewer",
+        "ProductVersion": "1.0.0"
+      }
+    }
+  },
+  "summary": "9 resources, 1 icon groups, product \"DICOM Viewer\".",
+  "confidence": "observed",
+  "authority": "original-files",
+  "environment": {
+    "clean_room": false,
+    "engine": "builtin",
+    "engine_version": "0.6.1",
+    "host": "windows-x86_64"
+  },
+  "limitations": [],
+  "coverage": {
+    "status": "complete",
+    "examined": 9,
+    "total": 9
+  },
+  "locations": [],
+  "links": []
+}

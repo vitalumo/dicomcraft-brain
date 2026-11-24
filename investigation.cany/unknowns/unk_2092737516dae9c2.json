@@ -1,0 +1,13 @@
+{
+  "id": "unk_2092737516dae9c2",
+  "revision": 1,
+  "question": "JPEG-LS compressed DICOM cannot be decoded yet (no pure-Rust decoder in this build); none were found in the 191 stored images.",
+  "severity": "low",
+  "domain": "loading",
+  "status": "open",
+  "probes": [
+    "Check incoming studies from other modalities for 1.2.840.10008.1.2.4.80/81"
+  ],
+  "evidence_for": [],
+  "evidence_against": []
+}

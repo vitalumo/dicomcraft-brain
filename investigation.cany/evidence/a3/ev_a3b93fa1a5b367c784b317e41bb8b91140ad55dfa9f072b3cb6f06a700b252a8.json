@@ -1,0 +1,670 @@
+{
+  "id": "ev_a3b93fa1a5b367c784b317e41bb8b91140ad55dfa9f072b3cb6f06a700b252a8",
+  "subject": {
+    "kind": "pe",
+    "sha256": "82ca1ac18a457964193614cb4b0908396ae21d37a8d6fda5a6cffc641e37007e",
+    "name": "mDicom.exe"
+  },
+  "operation": "native_strings_find",
+  "params": {
+    "case_sensitive": false,
+    "limit": 120,
+    "mode": "regex",
+    "offset": 0,
+    "pattern": "(annotation|measurement)s?\\b.{0,40}|^(Ruler|Angle|Cobb angle|Ellipse|Rectangle|Polygon|Freehand|Arrow|Text|Magnifier|Pixel value|Open curve|Closed curve|Point|Delete|Delete all|Select)$"
+  },
+  "result": {
+    "matches": [
+      {
+        "address": "0x141023d78",
+        "references": [
+          {
+            "from": "0x14190d610",
+            "function": null
+          }
+        ],
+        "section": ".rdata",
+        "text": "MEASUREMENT"
+      },
+      {
+        "address": "0x141023df0",
+        "references": [
+          {
+            "from": "0x14190d658",
+            "function": null
+          }
+        ],
+        "section": ".rdata",
+        "text": "ANNOTATION"
+      },
+      {
+        "address": "0x1410894c0",
+        "references": [
+          {
+            "from": "0x14104faa0",
+            "function": null
+          }
+        ],
+        "section": ".rdata",
+        "text": "BurnedInAnnotation"
+      },
+      {
+        "address": "0x1410917e0",
+        "references": [
+          {
+            "from": "0x14105f550",
+            "function": null
+          }
+        ],
+        "section": ".rdata",
+        "text": "NumberOfAnnotations"
+      },
+      {
+        "address": "0x1410db490",
+        "references": [
+          {
+            "from": "0x1410da428",
+            "function": null
+          }
+        ],
+        "section": ".rdata",
+        "text": "Waveform Annotation SR"
+      },
+      {
+        "address": "0x1410db5fc",
+        "references": [
+          {
+            "from": "0x1410da558",
+            "function": null
+          }
+        ],
+        "section": ".rdata",
+        "text": "Text"
+      },
+      {
+        "address": "0x1410db8d0",
+        "references": [
+          {
+            "from": "0x1410da8f0",
+            "function": null
+          },
+          {
+            "from": "0x1410da980",
+            "function": null
+          },
+          {
+            "from": "0x1410daa30",
+            "function": null
+          }
+        ],
+        "section": ".rdata",
+        "text": "POINT"
+      },
+      {
+        "address": "0x1410db8d8",
+        "references": [
+          {
+            "from": "0x1410da8f8",
+            "function": null
+          },
+          {
+            "from": "0x1410da988",
+            "function": null
+          },
+          {
+            "from": "0x1410daa38",
+            "function": null
+          }
+        ],
+        "section": ".rdata",
+        "text": "Point"
+      },
+      {
+        "address": "0x1410db930",
+        "references": [
+          {
+            "from": "0x1410da950",
+            "function": null
+          },
+          {
+            "from": "0x1410da9e0",
+            "function": null
+          }
+        ],
+        "section": ".rdata",
+        "text": "ELLIPSE"
+      },
+      {
+        "address": "0x1410db938",
+        "references": [
+          {
+            "from": "0x1410da958",
+            "function": null
+          },
+          {
+            "from": "0x1410da9e8",
+            "function": null
+          }
+        ],
+        "section": ".rdata",
+        "text": "Ellipse"
+      },
+      {
+        "address": "0x1410db940",
+        "references": [
+          {
+            "from": "0x1410da9c8",
+            "function": null
+          }
+        ],
+        "section": ".rdata",
+        "text": "POLYGON"
+      },
+      {
+        "address": "0x1410db948",
+        "references": [
+          {
+            "from": "0x1410da9d0",
+            "function": null
+          }
+        ],
+        "section": ".rdata",
+        "text": "Polygon"
+      },
+      {
+        "address": "0x14127b178",
+        "references": [
+          {
+            "from": "0x14127b138",
+            "function": null
+          }
+        ],
+        "section": ".rdata",
+        "text": "DELETE"
+      },
+      {
+        "address": "0x1412af6a0",
+        "references": [
+          {
+            "from": "0x1419215e0",
+            "function": null
+          }
+        ],
+        "section": ".rdata",
+        "text": "TEXT"
+      },
+      {
+        "address": "0x14130dbd0",
+        "references": [],
+        "section": ".rdata",
+        "text": "Delete"
+      },
+      {
+        "address": "0x141313080",
+        "references": [
+          {
+            "from": "0x1400b40d1",
+            "function": "sub_1400b3f60"
+          }
+        ],
+        "section": ".rdata",
+        "text": "Text"
+      },
+      {
+        "address": "0x141318d60",
+        "references": [
+          {
+            "from": "0x1400d3470",
+            "function": "sub_1400d3360"
+          },
+          {
+            "from": "0x1400df954",
+            "function": "sub_1400ded50"
+          },
+          {
+            "from": "0x1400e0410",
+            "function": "sub_1400dfdf0"
+          },
+          {
+            "from": "0x1400e8329",
+            "function": "sub_1400e8320"
+          },
+          {
+            "from": "0x1400e84a1",
+            "function": "sub_1400e83d0"
+          },
+          {
+            "from": "0x14012d9b1",
+            "function": "sub_14012d730"
+          }
+        ],
+        "section": ".rdata",
+        "text": "Delete"
+      },
+      {
+        "address": "0x14132f940",
+        "references": [
+          {
+            "from": "0x1403ec065",
+            "function": "sub_1403ec05d"
+          }
+        ],
+        "section": ".rdata",
+        "text": "DELETE"
+      },
+      {
+        "address": "0x1413462e8",
+        "references": [
+          {
+            "from": "0x140273ea8",
+            "function": "sub_140273660"
+          },
+          {
+            "from": "0x140274b01",
+            "function": "sub_1402743f0"
+          },
+          {
+            "from": "0x140275dab",
+            "function": "sub_140274fe0"
+          },
+          {
+            "from": "0x140276e71",
+            "function": "sub_140276270"
+          },
+          {
+            "from": "0x140277b63",
+            "function": "sub_140277330"
+          },
+          {
+            "from": "0x14027862c",
+            "function": "sub_140277f90"
+          }
+        ],
+        "section": ".rdata",
+        "text": "exportAnnotations"
+      },
+      {
+        "address": "0x1413465f0",
+        "references": [
+          {
+            "from": "0x140278d91",
+            "function": "sub_140278d10"
+          },
+          {
+            "from": "0x14027aa9c",
+            "function": "sub_14027aa40"
+          }
+        ],
+        "section": ".rdata",
+        "text": "annotation"
+      },
+      {
+        "address": "0x141347028",
+        "references": [
+          {
+            "from": "0x14027f1ed",
+            "function": "sub_14027eca0"
+          },
+          {
+            "from": "0x1402801eb",
+            "function": "sub_14027f9f0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "showAnnotation"
+      },
+      {
+        "address": "0x141361720",
+        "references": [
+          {
+            "from": "0x1410da548",
+            "function": null
+          },
+          {
+            "from": "0x14130a260",
+            "function": null
+          },
+          {
+            "from": "0x141925568",
+            "function": null
+          }
+        ],
+        "section": ".rdata",
+        "text": "TEXT"
+      },
+      {
+        "address": "0x141361fac",
+        "references": [
+          {
+            "from": "0x14130c5b0",
+            "function": null
+          }
+        ],
+        "section": ".rdata",
+        "text": "Delete"
+      },
+      {
+        "address": "0x141363ddc",
+        "references": [
+          {
+            "from": "0x1410da550",
+            "function": null
+          },
+          {
+            "from": "0x141306808",
+            "function": null
+          },
+          {
+            "from": "0x141306810",
+            "function": null
+          },
+          {
+            "from": "0x141306818",
+            "function": null
+          },
+          {
+            "from": "0x141306820",
+            "function": null
+          },
+          {
+            "from": "0x141307718",
+            "function": null
+          }
+        ],
+        "section": ".rdata",
+        "text": "text"
+      },
+      {
+        "address": "0x141366790",
+        "references": [
+          {
+            "from": "0x141306ad8",
+            "function": null
+          }
+        ],
+        "section": ".rdata",
+        "text": "delete"
+      },
+      {
+        "address": "0x1414e0ab4",
+        "references": [],
+        "section": ".rdata",
+        "text": "Rectangle"
+      },
+      {
+        "address": "0x1414e0e86",
+        "references": [],
+        "section": ".rdata",
+        "text": "Ellipse"
+      },
+      {
+        "address": "0x1414e0f18",
+        "references": [],
+        "section": ".rdata",
+        "text": "Polygon"
+      },
+      {
+        "address": "0x1419237c0",
+        "references": [
+          {
+            "from": "0x1402721e9",
+            "function": "sub_140271760"
+          },
+          {
+            "from": "0x1402721f8",
+            "function": "sub_140271760"
+          },
+          {
+            "from": "0x140ffac71",
+            "function": "sub_140ffac60"
+          },
+          {
+            "from": "0x140ffacb8",
+            "function": "sub_140ffac60"
+          }
+        ],
+        "section": ".data",
+        "text": "text"
+      },
+      {
+        "address": "0x141934d20",
+        "references": [],
+        "section": ".data",
+        "text": ".?AVDSRTreeNodeAnnotation@@"
+      },
+      {
+        "address": "0x141972420",
+        "references": [],
+        "section": ".data",
+        "text": ".?AVAnnotation@settings@@"
+      },
+      {
+        "address": "0x141a58764",
+        "references": [],
+        "section": ".rsrc",
+        "text": "Delete"
+      },
+      {
+        "address": "0x141a5c3f0",
+        "references": [],
+        "section": ".rsrc",
+        "text": "Overlay and annotations"
+      },
+      {
+        "address": "0x141a5c440",
+        "references": [],
+        "section": ".rsrc",
+        "text": "Show &annotations"
+      },
+      {
+        "address": "0x141a5cea0",
+        "references": [],
+        "section": ".rsrc",
+        "text": "Overlay and annotations"
+      },
+      {
+        "address": "0x141a5cef0",
+        "references": [],
+        "section": ".rsrc",
+        "text": "Show &annotations"
+      },
+      {
+        "address": "0x141a5fbac",
+        "references": [],
+        "section": ".rsrc",
+        "text": "Annotations"
+      },
+      {
+        "address": "0x141a5fbe4",
+        "references": [],
+        "section": ".rsrc",
+        "text": "Show &annotations"
+      },
+      {
+        "address": "0x141a5fe04",
+        "references": [],
+        "section": ".rsrc",
+        "text": "Delete"
+      },
+      {
+        "address": "0x141a5ff56",
+        "references": [],
+        "section": ".rsrc",
+        "text": "Text annotation properties"
+      },
+      {
+        "address": "0x141a609a8",
+        "references": [],
+        "section": ".rsrc",
+        "text": "Delete"
+      },
+      {
+        "address": "0x141a60c24",
+        "references": [],
+        "section": ".rsrc",
+        "text": "delete"
+      },
+      {
+        "address": "0x141a64174",
+        "references": [],
+        "section": ".rsrc",
+        "text": "Delete"
+      },
+      {
+        "address": "0x141a643f0",
+        "references": [],
+        "section": ".rsrc",
+        "text": "delete"
+      },
+      {
+        "address": "0x141a64b2c",
+        "references": [],
+        "section": ".rsrc",
+        "text": "Delete"
+      },
+      {
+        "address": "0x141a658b8",
+        "references": [],
+        "section": ".rsrc",
+        "text": "Delete"
+      },
+      {
+        "address": "0x141a65f74",
+        "references": [],
+        "section": ".rsrc",
+        "text": "Delete"
+      },
+      {
+        "address": "0x141a661f0",
+        "references": [],
+        "section": ".rsrc",
+        "text": "delete"
+      },
+      {
+        "address": "0x141bb6852",
+        "references": [],
+        "section": ".rsrc",
+        "text": "Show &meas. and annotations"
+      },
+      {
+        "address": "0x141bb7a16",
+        "references": [],
+        "section": ".rsrc",
+        "text": "&Show meas. and annotations"
+      },
+      {
+        "address": "0x141bb84cc",
+        "references": [],
+        "section": ".rsrc",
+        "text": "&Show meas. and annotations"
+      },
+      {
+        "address": "0x141bba4b0",
+        "references": [],
+        "section": ".rsrc",
+        "text": "Text"
+      },
+      {
+        "address": "0x141bba6d6",
+        "references": [],
+        "section": ".rsrc",
+        "text": "Delete all"
+      },
+      {
+        "address": "0x141cff166",
+        "references": [],
+        "section": ".rsrc",
+        "text": "Delete"
+      },
+      {
+        "address": "0x141cff1c2",
+        "references": [],
+        "section": ".rsrc",
+        "text": "Text"
+      },
+      {
+        "address": "0x141d010cc",
+        "references": [],
+        "section": ".rsrc",
+        "text": "Delete"
+      },
+      {
+        "address": "0x141d02190",
+        "references": [],
+        "section": ".rsrc",
+        "text": ";Show/hide measurement and annotation\nMeasure and annotation"
+      },
+      {
+        "address": "0x141d02ccc",
+        "references": [],
+        "section": ".rsrc",
+        "text": "4Calibrate measurement in the application\nCalibration"
+      },
+      {
+        "address": "0x141d0329e",
+        "references": [],
+        "section": ".rsrc",
+        "text": "TDelete all measurements and annotations in current image\nDelete all in current image"
+      },
+      {
+        "address": "0x141d0334a",
+        "references": [],
+        "section": ".rsrc",
+        "text": "DShow or hide measurements and annotations\nShow meas. and annotations3Delete selected measurements and annotations\nDelete"
+      },
+      {
+        "address": "0x141d0372e",
+        "references": [],
+        "section": ".rsrc",
+        "text": "Annotation context menu"
+      },
+      {
+        "address": "0x141d054c0",
+        "references": [],
+        "section": ".rsrc",
+        "text": "VDelete all measurements and annotations in current series\nDelete all in current series2Delete all measurements and annotations\nDelete allzDuplicate selected measurements and annotations in all images of the series\nDuplicate selected in all images of the series/Copy selected measurements and annotations\nCopy.Copy all measurements and annotations\nCopy all(Paste measurements and annotations\nPaste2Select all measurements and annotations\nSelect all-Cut selected measurements and annotations\nCut You have to fill name and email."
+      },
+      {
+        "address": "0x141d06902",
+        "references": [],
+        "section": ".rsrc",
+        "text": "5Show measurement and annotation properties\nProperties6Deselect all measurements and annotations\nDeselect allEIncrease thickness of measurements and annotations\nIncrease thicknessEDecrease thickness of measurements and annotations\nDecrease thickness8Increase font size in information box\nIncrease font size8Decrease font size in information box\nDecrease font size<Show information box only for selected\nShow only is selected/Show only name in the information box\nName only!Show or hide information box\nShow"
+      },
+      {
+        "address": "0x141d06d40",
+        "references": [],
+        "section": ".rsrc",
+        "text": "IShow or hide standard deviation in the information box\nStandard Deviation1Show or hide median in the information box\nMedian+Show or hide sum in the information box\nSumCShow or hide minimum and maximum in the information box\nMin and Max:Use milimeters in measurements and annotations\nMillimeters;Use centimeters in measurements and annotations\nCentimeters1Use inches in measurements and annotations\nInches"
+      },
+      {
+        "address": "0x141d096a8",
+        "references": [],
+        "section": ".rsrc",
+        "text": "Delete"
+      }
+    ],
+    "total": 65
+  },
+  "summary": "65 strings match \"(annotation|measurement)s?\\b.{0,40}|^(Ruler|Angle|Cobb angle|Ellipse|Rectangle|Polygon|Freehand|Arrow|Text|Magnifier|Pixel value|Open curve|Closed curve|Point|Delete|Delete all|Select)$\".",
+  "confidence": "observed",
+  "authority": "original-files",
+  "environment": {
+    "clean_room": false,
+    "engine": "builtin",
+    "engine_version": "0.6.1",
+    "host": "windows-x86_64"
+  },
+  "limitations": [
+    {
+      "code": "data_sections_only",
+      "message": "only strings stored in the file are searched (absence is not proof)"
+    }
+  ],
+  "coverage": {
+    "status": "complete",
+    "examined": 65,
+    "total": 65
+  },
+  "locations": [],
+  "links": []
+}

@@ -1,0 +1,1148 @@
+{
+  "id": "ev_7ee94603967b59b4ee446ab43243707b9fca02a51a17fa12af5cef1b9546659c",
+  "subject": {
+    "kind": "pe",
+    "sha256": "82ca1ac18a457964193614cb4b0908396ae21d37a8d6fda5a6cffc641e37007e",
+    "name": "mDicom.exe"
+  },
+  "operation": "native_strings_find",
+  "params": {
+    "case_sensitive": false,
+    "limit": 80,
+    "mode": "regex",
+    "offset": 0,
+    "pattern": "^(Delete|Remove|Clear)[A-Za-z ]{0,30}(annotation|measure|ROI|all|selected)|(Cobb|Angle|Ellipse|Rectangle|Polygon|Freehand|Arrow|Magnif|Lens|Probe|Text annotation|Pencil|Ruler|Area|Mean|Std)\\b"
+  },
+  "result": {
+    "matches": [
+      {
+        "address": "0x141003310",
+        "references": [
+          {
+            "from": "0x14043291a",
+            "function": "sub_1404328f9"
+          },
+          {
+            "from": "0x14043293f",
+            "function": "sub_1404328f9"
+          },
+          {
+            "from": "0x1404359b3",
+            "function": "sub_1404359a0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "iconv_std"
+      },
+      {
+        "address": "0x141003e18",
+        "references": [
+          {
+            "from": "0x140435cce",
+            "function": "sub_1404359a0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "mapper_std"
+      },
+      {
+        "address": "0x14100a360",
+        "references": [
+          {
+            "from": "0x14044f715",
+            "function": "sub_14044f470"
+          }
+        ],
+        "section": ".rdata",
+        "text": "class OFCondition __cdecl DcmItem::convertCharacterSet(const class std::basic_string<char,struct std::char_traits<char>,class std::allocator<char> > &,const class std::basic_string<char,struct std::char_traits<char>,class std::allocator<char> > &,const unsigned __int64,const bool)"
+      },
+      {
+        "address": "0x14101b490",
+        "references": [
+          {
+            "from": "0x1404618f3",
+            "function": "sub_1404613a0"
+          },
+          {
+            "from": "0x140461b57",
+            "function": "sub_1404613a0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "struct _IP_ADAPTER_INFO *__cdecl getMACAddresses(class std::vector<unsigned char,class std::allocator<unsigned char> > &)"
+      },
+      {
+        "address": "0x14101d1b0",
+        "references": [
+          {
+            "from": "0x14046a187",
+            "function": "sub_140469ed0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "class OFCondition __cdecl DcmFileFormat::convertCharacterSet(const class std::basic_string<char,struct std::char_traits<char>,class std::allocator<char> > &,const unsigned __int64)"
+      },
+      {
+        "address": "0x14101e300",
+        "references": [
+          {
+            "from": "0x140470c00",
+            "function": "sub_140470a50"
+          },
+          {
+            "from": "0x140470dbf",
+            "function": "sub_140470a50"
+          },
+          {
+            "from": "0x140470f5e",
+            "function": "sub_140470a50"
+          }
+        ],
+        "section": ".rdata",
+        "text": "class OFCondition __cdecl DcmPixelData::getDecompressedColorModel(class DcmItem *,class std::basic_string<char,struct std::char_traits<char>,class std::allocator<char> > &)"
+      },
+      {
+        "address": "0x14101e4a0",
+        "references": [
+          {
+            "from": "0x140472983",
+            "function": "sub_140472770"
+          },
+          {
+            "from": "0x140472b1d",
+            "function": "sub_140472770"
+          },
+          {
+            "from": "0x140472d8b",
+            "function": "sub_140472770"
+          }
+        ],
+        "section": ".rdata",
+        "text": "class OFCondition __cdecl DcmPixelData::writeJson(class std::basic_ostream<char,struct std::char_traits<char> > &,class DcmJsonFormat &)"
+      },
+      {
+        "address": "0x14101f130",
+        "references": [
+          {
+            "from": "0x14047806a",
+            "function": "sub_140477e70"
+          },
+          {
+            "from": "0x1404786a3",
+            "function": "sub_140477e70"
+          },
+          {
+            "from": "0x140478b6a",
+            "function": "sub_140477e70"
+          },
+          {
+            "from": "0x140478f6a",
+            "function": "sub_140477e70"
+          }
+        ],
+        "section": ".rdata",
+        "text": "class OFCondition __cdecl DcmPixelSequence::writeJson(class std::basic_ostream<char,struct std::char_traits<char> > &,class DcmJsonFormat &)"
+      },
+      {
+        "address": "0x14101f850",
+        "references": [
+          {
+            "from": "0x140479af1",
+            "function": "sub_1404798a0"
+          },
+          {
+            "from": "0x140479dc1",
+            "function": "sub_1404798a0"
+          },
+          {
+            "from": "0x14047a1bb",
+            "function": "sub_1404798a0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "class OFCondition __cdecl DcmPixelItem::createOffsetTable(const class std::list<unsigned int,class std::allocator<unsigned int> > &)"
+      },
+      {
+        "address": "0x141022dd0",
+        "references": [
+          {
+            "from": "0x140489cb5",
+            "function": "sub_140489a40"
+          }
+        ],
+        "section": ".rdata",
+        "text": "class OFCondition __cdecl DcmDicomDir::resolveGivenOffsets(class DcmObject *,const class std::map<unsigned int,class DcmDirectoryRecord *,struct std::less<unsigned int>,class std::allocator<struct std::pair<unsigned int const ,class DcmDirectoryRecord *> > > &,const class DcmTagKey &)"
+      },
+      {
+        "address": "0x141026360",
+        "references": [
+          {
+            "from": "0x14049e9f1",
+            "function": "sub_14049e610"
+          }
+        ],
+        "section": ".rdata",
+        "text": "void __cdecl DcmElement::writeXMLStartTag(class std::basic_ostream<char,struct std::char_traits<char> > &,const unsigned __int64,const char *)"
+      },
+      {
+        "address": "0x141026d90",
+        "references": [
+          {
+            "from": "0x1404a0a82",
+            "function": "sub_1404a07d0"
+          },
+          {
+            "from": "0x1404a10a7",
+            "function": "sub_1404a07d0"
+          },
+          {
+            "from": "0x1404a1345",
+            "function": "sub_1404a07d0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "void __cdecl DcmOtherByteOtherWord::printPixel(class std::basic_ostream<char,struct std::char_traits<char> > &,const unsigned __int64,const int,const char *,unsigned __int64 *)"
+      },
+      {
+        "address": "0x141028d20",
+        "references": [
+          {
+            "from": "0x1404adb91",
+            "function": "sub_1404ad7c0"
+          },
+          {
+            "from": "0x1404add3a",
+            "function": "sub_1404ad7c0"
+          },
+          {
+            "from": "0x1404adf42",
+            "function": "sub_1404ad7c0"
+          },
+          {
+            "from": "0x1404ae20b",
+            "function": "sub_1404ad7c0"
+          },
+          {
+            "from": "0x1404ae3b4",
+            "function": "sub_1404ad7c0"
+          },
+          {
+            "from": "0x1404ae56a",
+            "function": "sub_1404ad7c0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "class OFCondition __cdecl DcmDecimalString::writeJson(class std::basic_ostream<char,struct std::char_traits<char> > &,class DcmJsonFormat &)"
+      },
+      {
+        "address": "0x1410297e0",
+        "references": [
+          {
+            "from": "0x1404b1e11",
+            "function": "sub_1404b1a40"
+          },
+          {
+            "from": "0x1404b1fba",
+            "function": "sub_1404b1a40"
+          },
+          {
+            "from": "0x1404b21c2",
+            "function": "sub_1404b1a40"
+          },
+          {
+            "from": "0x1404b248b",
+            "function": "sub_1404b1a40"
+          },
+          {
+            "from": "0x1404b2634",
+            "function": "sub_1404b1a40"
+          },
+          {
+            "from": "0x1404b27ea",
+            "function": "sub_1404b1a40"
+          }
+        ],
+        "section": ".rdata",
+        "text": "class OFCondition __cdecl DcmIntegerString::writeJson(class std::basic_ostream<char,struct std::char_traits<char> > &,class DcmJsonFormat &)"
+      },
+      {
+        "address": "0x14102da00",
+        "references": [
+          {
+            "from": "0x1404c54fd",
+            "function": "sub_1404c52f0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "class OFCondition __cdecl DcmSpecificCharacterSet::selectCharacterSet(const class std::basic_string<char,struct std::char_traits<char>,class std::allocator<char> > &,const class std::basic_string<char,struct std::char_traits<char>,class std::allocator<char> > &)"
+      },
+      {
+        "address": "0x14102db90",
+        "references": [
+          {
+            "from": "0x1404c48e7",
+            "function": "sub_1404c4670"
+          }
+        ],
+        "section": ".rdata",
+        "text": "class OFCondition __cdecl DcmSpecificCharacterSet::determineDestinationEncoding(const class std::basic_string<char,struct std::char_traits<char>,class std::allocator<char> > &)"
+      },
+      {
+        "address": "0x14102e2c0",
+        "references": [
+          {
+            "from": "0x1404bff49",
+            "function": "sub_1404bfb90"
+          },
+          {
+            "from": "0x1404c0272",
+            "function": "sub_1404bfb90"
+          }
+        ],
+        "section": ".rdata",
+        "text": "class OFCondition __cdecl DcmSpecificCharacterSet::convertString(const char *,const unsigned __int64,class std::basic_string<char,struct std::char_traits<char>,class std::allocator<char> > &,const class std::basic_string<char,struct std::char_traits<char>,class std::allocator<char> > &)"
+      },
+      {
+        "address": "0x14102e410",
+        "references": [
+          {
+            "from": "0x1404c33a0",
+            "function": "sub_1404c3140"
+          },
+          {
+            "from": "0x1404c3689",
+            "function": "sub_1404c3140"
+          },
+          {
+            "from": "0x1404c39df",
+            "function": "sub_1404c3140"
+          },
+          {
+            "from": "0x1404c3cde",
+            "function": "sub_1404c3140"
+          },
+          {
+            "from": "0x1404c3fd8",
+            "function": "sub_1404c3140"
+          },
+          {
+            "from": "0x1404c41cf",
+            "function": "sub_1404c3140"
+          },
+          {
+            "from": "0x1404c4232",
+            "function": "sub_1404c3140"
+          }
+        ],
+        "section": ".rdata",
+        "text": "class OFCondition __cdecl DcmSpecificCharacterSet::convertStringWithoutCodeExtensions(const char *,const unsigned __int64,class std::basic_string<char,struct std::char_traits<char>,class std::allocator<char> > &,const class std::basic_string<char,struct std::char_traits<char>,class std::allocator<char> > &)"
+      },
+      {
+        "address": "0x14102e610",
+        "references": [
+          {
+            "from": "0x1404c06e6",
+            "function": "sub_1404c0430"
+          },
+          {
+            "from": "0x1404c09ab",
+            "function": "sub_1404c0430"
+          },
+          {
+            "from": "0x1404c0c1d",
+            "function": "sub_1404c0430"
+          },
+          {
+            "from": "0x1404c0f3c",
+            "function": "sub_1404c0430"
+          },
+          {
+            "from": "0x1404c1280",
+            "function": "sub_1404c0430"
+          },
+          {
+            "from": "0x1404c16bc",
+            "function": "sub_1404c0430"
+          },
+          {
+            "from": "0x1404c1fa9",
+            "function": "sub_1404c0430"
+          },
+          {
+            "from": "0x1404c2159",
+            "function": "sub_1404c0430"
+          },
+          {
+            "from": "0x1404c2219",
+            "function": "sub_1404c0430"
+          },
+          {
+            "from": "0x1404c2436",
+            "function": "sub_1404c0430"
+          },
+          {
+            "from": "0x1404c2818",
+            "function": "sub_1404c0430"
+          },
+          {
+            "from": "0x1404c291e",
+            "function": "sub_1404c0430"
+          },
+          {
+            "from": "0x1404c2dee",
+            "function": "sub_1404c0430"
+          },
+          {
+            "from": "0x1404c2e96",
+            "function": "sub_1404c0430"
+          }
+        ],
+        "section": ".rdata",
+        "text": "class OFCondition __cdecl DcmSpecificCharacterSet::convertStringWithCodeExtensions(const char *,const unsigned __int64,class std::basic_string<char,struct std::char_traits<char>,class std::allocator<char> > &,const class std::basic_string<char,struct std::char_traits<char>,class std::allocator<char> > &,const bool)"
+      },
+      {
+        "address": "0x14102f420",
+        "references": [
+          {
+            "from": "0x1404cfbae",
+            "function": "sub_1404cf660"
+          },
+          {
+            "from": "0x1404cff27",
+            "function": "sub_1404cf660"
+          },
+          {
+            "from": "0x1404d0191",
+            "function": "sub_1404cf660"
+          },
+          {
+            "from": "0x1404d0413",
+            "function": "sub_1404cf660"
+          },
+          {
+            "from": "0x1404d08f1",
+            "function": "sub_1404cf660"
+          },
+          {
+            "from": "0x1404d0ad2",
+            "function": "sub_1404cf660"
+          },
+          {
+            "from": "0x1404d0bd4",
+            "function": "sub_1404cf660"
+          },
+          {
+            "from": "0x1404d0c99",
+            "function": "sub_1404cf660"
+          },
+          {
+            "from": "0x1404d0d5e",
+            "function": "sub_1404cf660"
+          },
+          {
+            "from": "0x1404d0e9d",
+            "function": "sub_1404cf660"
+          },
+          {
+            "from": "0x1404d1024",
+            "function": "sub_1404cf660"
+          }
+        ],
+        "section": ".rdata",
+        "text": "class OFCondition __cdecl DcmRLECodecDecoder::decodeFrame(const class DcmRepresentationParameter *,class DcmPixelSequence *,const class DcmCodecParameter *,class DcmItem *,unsigned int,unsigned int &,void *,unsigned int,class std::basic_string<char,struct std::char_traits<char>,class std::allocator<char> > &) const"
+      },
+      {
+        "address": "0x14102f670",
+        "references": [
+          {
+            "from": "0x1404d177b",
+            "function": "sub_1404d15a0"
+          },
+          {
+            "from": "0x1404d193a",
+            "function": "sub_1404d15a0"
+          },
+          {
+            "from": "0x1404d1ad9",
+            "function": "sub_1404d15a0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "class OFCondition __cdecl DcmRLECodecDecoder::determineDecompressedColorModel(const class DcmRepresentationParameter *,class DcmPixelSequence *,const class DcmCodecParameter *,class DcmItem *,class std::basic_string<char,struct std::char_traits<char>,class std::allocator<char> > &) const"
+      },
+      {
+        "address": "0x14107e060",
+        "references": [
+          {
+            "from": "0x141039220",
+            "function": null
+          }
+        ],
+        "section": ".rdata",
+        "text": "IncidentAngle"
+      },
+      {
+        "address": "0x14107e2c0",
+        "references": [
+          {
+            "from": "0x141039840",
+            "function": null
+          }
+        ],
+        "section": ".rdata",
+        "text": "ProbeOrientationAngle"
+      },
+      {
+        "address": "0x14107e5f8",
+        "references": [
+          {
+            "from": "0x141039f40",
+            "function": null
+          }
+        ],
+        "section": ".rdata",
+        "text": "MainLobeAngle"
+      },
+      {
+        "address": "0x14107e608",
+        "references": [
+          {
+            "from": "0x141039f78",
+            "function": null
+          }
+        ],
+        "section": ".rdata",
+        "text": "MainRoofAngle"
+      },
+      {
+        "address": "0x14107e650",
+        "references": [
+          {
+            "from": "0x14103a058",
+            "function": null
+          }
+        ],
+        "section": ".rdata",
+        "text": "WedgeRoofAngle"
+      },
+      {
+        "address": "0x14107e718",
+        "references": [
+          {
+            "from": "0x14103a288",
+            "function": null
+          }
+        ],
+        "section": ".rdata",
+        "text": "NominalBeamAngle"
+      },
+      {
+        "address": "0x14107f5b0",
+        "references": [
+          {
+            "from": "0x14103c2b0",
+            "function": null
+          }
+        ],
+        "section": ".rdata",
+        "text": "SubjectArea"
+      },
+      {
+        "address": "0x14107f620",
+        "references": [
+          {
+            "from": "0x14103c438",
+            "function": null
+          }
+        ],
+        "section": ".rdata",
+        "text": "CameraElevationAngle"
+      },
+      {
+        "address": "0x1410807b0",
+        "references": [
+          {
+            "from": "0x14103eee0",
+            "function": null
+          }
+        ],
+        "section": ".rdata",
+        "text": "TableAngle"
+      },
+      {
+        "address": "0x141080a88",
+        "references": [
+          {
+            "from": "0x14103f6f8",
+            "function": null
+          }
+        ],
+        "section": ".rdata",
+        "text": "CompressionContactArea"
+      },
+      {
+        "address": "0x141080ef8",
+        "references": [
+          {
+            "from": "0x14103fff0",
+            "function": null
+          }
+        ],
+        "section": ".rdata",
+        "text": "FlipAngle"
+      },
+      {
+        "address": "0x141081038",
+        "references": [
+          {
+            "from": "0x141040370",
+            "function": null
+          }
+        ],
+        "section": ".rdata",
+        "text": "TomoAngle"
+      },
+      {
+        "address": "0x1410810c8",
+        "references": [
+          {
+            "from": "0x1410404f8",
+            "function": null
+          }
+        ],
+        "section": ".rdata",
+        "text": "PositionerPrimaryAngle"
+      },
+      {
+        "address": "0x1410810e0",
+        "references": [
+          {
+            "from": "0x141040530",
+            "function": null
+          }
+        ],
+        "section": ".rdata",
+        "text": "PositionerSecondaryAngle"
+      },
+      {
+        "address": "0x141081148",
+        "references": [
+          {
+            "from": "0x1410405d8",
+            "function": null
+          }
+        ],
+        "section": ".rdata",
+        "text": "DetectorPrimaryAngle"
+      },
+      {
+        "address": "0x141081160",
+        "references": [
+          {
+            "from": "0x141040610",
+            "function": null
+          }
+        ],
+        "section": ".rdata",
+        "text": "DetectorSecondaryAngle"
+      },
+      {
+        "address": "0x141081b08",
+        "references": [
+          {
+            "from": "0x141041ad8",
+            "function": null
+          }
+        ],
+        "section": ".rdata",
+        "text": "DopplerCorrectionAngle"
+      },
+      {
+        "address": "0x141081b20",
+        "references": [
+          {
+            "from": "0x141041b10",
+            "function": null
+          }
+        ],
+        "section": ".rdata",
+        "text": "SteeringAngle"
+      },
+      {
+        "address": "0x141083488",
+        "references": [
+          {
+            "from": "0x141044e78",
+            "function": null
+          }
+        ],
+        "section": ".rdata",
+        "text": "TubeAngle"
+      },
+      {
+        "address": "0x141083620",
+        "references": [
+          {
+            "from": "0x1410451f8",
+            "function": null
+          }
+        ],
+        "section": ".rdata",
+        "text": "ReconstructionAngle"
+      },
+      {
+        "address": "0x141084178",
+        "references": [
+          {
+            "from": "0x1410466f8",
+            "function": null
+          }
+        ],
+        "section": ".rdata",
+        "text": "BeamAngle"
+      },
+      {
+        "address": "0x141084258",
+        "references": [
+          {
+            "from": "0x1410468b8",
+            "function": null
+          }
+        ],
+        "section": ".rdata",
+        "text": "PositionerIsocenterPrimaryAngle"
+      },
+      {
+        "address": "0x141084278",
+        "references": [
+          {
+            "from": "0x1410468f0",
+            "function": null
+          }
+        ],
+        "section": ".rdata",
+        "text": "PositionerIsocenterSecondaryAngle"
+      },
+      {
+        "address": "0x1410842a0",
+        "references": [
+          {
+            "from": "0x141046928",
+            "function": null
+          }
+        ],
+        "section": ".rdata",
+        "text": "PositionerIsocenterDetectorRotationAngle"
+      },
+      {
+        "address": "0x141084330",
+        "references": [
+          {
+            "from": "0x141046a08",
+            "function": null
+          }
+        ],
+        "section": ".rdata",
+        "text": "TableHorizontalRotationAngle"
+      },
+      {
+        "address": "0x141084350",
+        "references": [
+          {
+            "from": "0x141046a40",
+            "function": null
+          }
+        ],
+        "section": ".rdata",
+        "text": "TableHeadTiltAngle"
+      },
+      {
+        "address": "0x141084368",
+        "references": [
+          {
+            "from": "0x141046a78",
+            "function": null
+          }
+        ],
+        "section": ".rdata",
+        "text": "TableCradleTiltAngle"
+      },
+      {
+        "address": "0x1410844c0",
+        "references": [
+          {
+            "from": "0x141046ce0",
+            "function": null
+          }
+        ],
+        "section": ".rdata",
+        "text": "PrimaryPositionerScanStartAngle"
+      },
+      {
+        "address": "0x1410844e0",
+        "references": [
+          {
+            "from": "0x141046d18",
+            "function": null
+          }
+        ],
+        "section": ".rdata",
+        "text": "SecondaryPositionerScanStartAngle"
+      },
+      {
+        "address": "0x1410846d8",
+        "references": [
+          {
+            "from": "0x1410470d0",
+            "function": null
+          }
+        ],
+        "section": ".rdata",
+        "text": "XRaySourceIsocenterPrimaryAngle"
+      },
+      {
+        "address": "0x1410846f8",
+        "references": [
+          {
+            "from": "0x141047108",
+            "function": null
+          }
+        ],
+        "section": ".rdata",
+        "text": "XRaySourceIsocenterSecondaryAngle"
+      },
+      {
+        "address": "0x141084720",
+        "references": [
+          {
+            "from": "0x141047140",
+            "function": null
+          }
+        ],
+        "section": ".rdata",
+        "text": "BreastSupportIsocenterPrimaryAngle"
+      },
+      {
+        "address": "0x141084748",
+        "references": [
+          {
+            "from": "0x141047178",
+            "function": null
+          }
+        ],
+        "section": ".rdata",
+        "text": "BreastSupportIsocenterSecondaryAngle"
+      },
+      {
+        "address": "0x1410847e8",
+        "references": [
+          {
+            "from": "0x141047258",
+            "function": null
+          }
+        ],
+        "section": ".rdata",
+        "text": "DetectorIsocenterPrimaryAngle"
+      },
+      {
+        "address": "0x141084808",
+        "references": [
+          {
+            "from": "0x141047290",
+            "function": null
+          }
+        ],
+        "section": ".rdata",
+        "text": "DetectorIsocenterSecondaryAngle"
+      },
+      {
+        "address": "0x141086a88",
+        "references": [
+          {
+            "from": "0x14104b388",
+            "function": null
+          }
+        ],
+        "section": ".rdata",
+        "text": "StereoBaselineAngle"
+      },
+      {
+        "address": "0x141087e18",
+        "references": [
+          {
+            "from": "0x14104d180",
+            "function": null
+          }
+        ],
+        "section": ".rdata",
+        "text": "XCoordinatesCenterPixelViewAngle"
+      },
+      {
+        "address": "0x141087e40",
+        "references": [
+          {
+            "from": "0x14104d1b8",
+            "function": null
+          }
+        ],
+        "section": ".rdata",
+        "text": "YCoordinatesCenterPixelViewAngle"
+      },
+      {
+        "address": "0x141088318",
+        "references": [
+          {
+            "from": "0x14104d998",
+            "function": null
+          }
+        ],
+        "section": ".rdata",
+        "text": "StimulusArea"
+      },
+      {
+        "address": "0x14108bf88",
+        "references": [
+          {
+            "from": "0x141054c70",
+            "function": null
+          }
+        ],
+        "section": ".rdata",
+        "text": "ExposedArea"
+      },
+      {
+        "address": "0x14108f1a0",
+        "references": [
+          {
+            "from": "0x14105a508",
+            "function": null
+          }
+        ],
+        "section": ".rdata",
+        "text": "AnalyzedArea"
+      },
+      {
+        "address": "0x14108f620",
+        "references": [
+          {
+            "from": "0x14105ae70",
+            "function": null
+          }
+        ],
+        "section": ".rdata",
+        "text": "RETIRED_TopLeftHandCornerOfLocalizerArea"
+      },
+      {
+        "address": "0x14108f650",
+        "references": [
+          {
+            "from": "0x14105aea8",
+            "function": null
+          }
+        ],
+        "section": ".rdata",
+        "text": "RETIRED_BottomRightHandCornerOfLocalizerArea"
+      },
+      {
+        "address": "0x14108ff48",
+        "references": [
+          {
+            "from": "0x14105c1e8",
+            "function": null
+          }
+        ],
+        "section": ".rdata",
+        "text": "StartAngle"
+      },
+      {
+        "address": "0x141091160",
+        "references": [
+          {
+            "from": "0x14105e8a0",
+            "function": null
+          }
+        ],
+        "section": ".rdata",
+        "text": "BoundingRectangle"
+      },
+      {
+        "address": "0x141091e00",
+        "references": [
+          {
+            "from": "0x141060158",
+            "function": null
+          }
+        ],
+        "section": ".rdata",
+        "text": "RotationAngle"
+      },
+      {
+        "address": "0x141093aa8",
+        "references": [
+          {
+            "from": "0x141063ed0",
+            "function": null
+          }
+        ],
+        "section": ".rdata",
+        "text": "PatientSupportAdjustedAngle"
+      },
+      {
+        "address": "0x141093ac8",
+        "references": [
+          {
+            "from": "0x141063f08",
+            "function": null
+          }
+        ],
+        "section": ".rdata",
+        "text": "TableTopEccentricAdjustedAngle"
+      },
+      {
+        "address": "0x141093ae8",
+        "references": [
+          {
+            "from": "0x141063f40",
+            "function": null
+          }
+        ],
+        "section": ".rdata",
+        "text": "TableTopPitchAdjustedAngle"
+      },
+      {
+        "address": "0x141093b08",
+        "references": [
+          {
+            "from": "0x141063f78",
+            "function": null
+          }
+        ],
+        "section": ".rdata",
+        "text": "TableTopRollAdjustedAngle"
+      },
+      {
+        "address": "0x141095da8",
+        "references": [
+          {
+            "from": "0x1410680e0",
+            "function": null
+          }
+        ],
+        "section": ".rdata",
+        "text": "XRayImageReceptorAngle"
+      },
+      {
+        "address": "0x1410987c0",
+        "references": [
+          {
+            "from": "0x14106d160",
+            "function": null
+          }
+        ],
+        "section": ".rdata",
+        "text": "WedgeAngle"
+      },
+      {
+        "address": "0x141098898",
+        "references": [
+          {
+            "from": "0x14106d358",
+            "function": null
+          }
+        ],
+        "section": ".rdata",
+        "text": "EffectiveWedgeAngle"
+      },
+      {
+        "address": "0x141098d00",
+        "references": [
+          {
+            "from": "0x14106de10",
+            "function": null
+          }
+        ],
+        "section": ".rdata",
+        "text": "GantryAngle"
+      },
+      {
+        "address": "0x141098d28",
+        "references": [
+          {
+            "from": "0x14106de80",
+            "function": null
+          }
+        ],
+        "section": ".rdata",
+        "text": "BeamLimitingDeviceAngle"
+      },
+      {
+        "address": "0x141098d68",
+        "references": [
+          {
+            "from": "0x14106def0",
+            "function": null
+          }
+        ],
+        "section": ".rdata",
+        "text": "PatientSupportAngle"
+      },
+      {
+        "address": "0x141098dc0",
+        "references": [
+          {
+            "from": "0x14106df98",
+            "function": null
+          }
+        ],
+        "section": ".rdata",
+        "text": "TableTopEccentricAngle"
+      },
+      {
+        "address": "0x141098f38",
+        "references": [
+          {
+            "from": "0x14106e238",
+            "function": null
+          }
+        ],
+        "section": ".rdata",
+        "text": "TableTopPitchAngle"
+      },
+      {
+        "address": "0x141098f70",
+        "references": [
+          {
+            "from": "0x14106e2a8",
+            "function": null
+          }
+        ],
+        "section": ".rdata",
+        "text": "TableTopRollAngle"
+      }
+    ],
+    "total": 1273
+  },
+  "summary": "1273 strings match \"^(Delete|Remove|Clear)[A-Za-z ]{0,30}(annotation|measure|ROI|all|selected)|(Cobb|Angle|Ellipse|Rectangle|Polygon|Freehand|Arrow|Magnif|Lens|Probe|Text annotation|Pencil|Ruler|Area|Mean|Std)\\b\".",
+  "confidence": "observed",
+  "authority": "original-files",
+  "environment": {
+    "clean_room": false,
+    "engine": "builtin",
+    "engine_version": "0.6.1",
+    "host": "windows-x86_64"
+  },
+  "limitations": [
+    {
+      "code": "data_sections_only",
+      "message": "only strings stored in the file are searched (absence is not proof)"
+    }
+  ],
+  "coverage": {
+    "status": "partial",
+    "examined": 80,
+    "total": 1273,
+    "next_offset": 80
+  },
+  "locations": [],
+  "links": []
+}

@@ -1,0 +1,45 @@
+{
+  "id": "ev_3f8d3b42a6db0bf572d9e285fccdfba25f6239cb76dab9094d7c92260a988ca0",
+  "subject": {
+    "kind": "pe",
+    "sha256": "06b0963f378b21bc4ad3ace06657f65b42d7105f7557dc2d2b935b0ca01840cb",
+    "name": "PacsPlusDV.exe"
+  },
+  "operation": "native_function_pseudocode",
+  "params": {
+    "function": "sub_44d260"
+  },
+  "result": {
+    "engine": "ghidra",
+    "entry": "0x44d260",
+    "function": "FUN_0044d260",
+    "pseudo_code": "\r\nbool __fastcall FUN_0044d260(int param_1)\r\n\r\n{\r\n  ushort uVar1;\r\n  int iVar2;\r\n  CStringT<wchar_t,class_StrTraitMFC_DLL<wchar_t,class_ATL::ChTraitsCRT<wchar_t>_>_> *pCVar3;\r\n  wchar_t *pwVar4;\r\n  wchar_t *pwVar5;\r\n  LDicomDS *pLVar6;\r\n  void *pvVar7;\r\n  int iVar8;\r\n  _DICOMELEMENT *p_Var9;\r\n  uint uVar10;\r\n  undefined4 *puVar11;\r\n  uint uStack_8c;\r\n  CDcmCompressor local_7c [64];\r\n  uint local_3c;\r\n  undefined4 *local_38;\r\n  int local_34;\r\n  int local_30;\r\n  LDicomDS *local_2c;\r\n  CStringT<wchar_t,StrTraitMFC_DLL<wchar_t,ATL::ChTraitsCRT<wchar_t>_>_> local_28 [4];\r\n  void *local_24;\r\n  int local_20;\r\n  CStringT<wchar_t,StrTraitMFC_DLL<wchar_t,ATL::ChTraitsCRT<wchar_t>_>_> local_1c [4];\r\n  CStringT<wchar_t,StrTraitMFC_DLL<wchar_t,ATL::ChTraitsCRT<wchar_t>_>_> local_18 [4];\r\n  undefined1 *local_14;\r\n  void *local_10;\r\n  undefined1 *puStack_c;\r\n  int local_8;\r\n  \r\n  puStack_c = &LAB_0068773f;\r\n  local_10 = ExceptionList;\r\n  uStack_8c = DAT_0077c2c4 ^ (uint)&stack0xfffffffc;\r\n  local_14 = (undefined1 *)&uStack_8c;\r\n  ExceptionList = &local_10;\r\n  if ((*(int *)(param_1 + 4) != 0) && (*(int *)(param_1 + 8) != 0)) {\r\n    local_8 = 0;\r\n    local_34 = param_1;\r\n    iVar2 = FUN_0044d170();\r\n    iVar8 = *(int *)(param_1 + 8);\r\n    uVar10 = ((int)(*(int *)(iVar8 + 0x1be0) + (*(int *)(iVar8 + 0x1be0) >> 0x1f & 7U)) >> 3) *\r\n             *(int *)(iVar8 + 0x1bec) * *(int *)(iVar8 + 0x1bd8) * iVar2;\r\n    local_3c = uVar10;\r\n    local_24 = operator_new__(uVar10);\r\n    memset(local_24,0,uVar10);\r\n    local_20 = 0;\r\n    puVar11 = *(undefined4 **)(*(int *)(param_1 + 4) + 4);\r\n    while( true ) {\r\n      if (puVar11 == (undefined4 *)0x0) {\r\n        pLVar6 = (LDicomDS *)(*(int *)(param_1 + 8) + 0x20c0);\r\n        p_Var9 = LDicomDS::FindFirstElement(pLVar6,(_DICOMELEMENT *)0x0,0x7fe00010,1);\r\n        if (p_Var9 == (_DICOMELEMENT *)0x0) {\r\n          p_Var9 = LDicomDS::InsertElement(pLVar6,(_DICOMELEMENT *)0x0,0,0x7fe00010,0,0,0);\r\n        }\r\n        pvVar7 = local_24;\r\n        iVar8 = LDicomDS::SetBinaryValue(pLVar6,p_Var9,local_24,uVar10);\r\n        operator_delete__(pvVar7);\r\n        ExceptionList = local_10;\r\n        return iVar8 != 0;\r\n      }\r\n      ATL::CStringT<wchar_t,StrTraitMFC_DLL<wchar_t,ATL::ChTraitsCRT<wchar_t>_>_>::\r\n      CStringT<wchar_t,StrTraitMFC_DLL<wchar_t,ATL::ChTraitsCRT<wchar_t>_>_>(local_1c);\r\n      ATL::CStringT<wchar_t,StrTraitMFC_DLL<wchar_t,ATL::ChTraitsCRT<wchar_t>_>_>::\r\n      CStringT<wchar_t,StrTraitMFC_DLL<wchar_t,ATL::ChTraitsCRT<wchar_t>_>_>(local_18);\r\n      local_38 = (undefined4 *)*puVar11;\r\n      iVar8 = puVar11[2];\r\n      local_8._0_1_ = 2;\r\n      pLVar6 = (LDicomDS *)(iVar8 + 0x20c0);\r\n      local_30 = iVar8;\r\n      if (0 < *(int *)(iVar8 + 0x1bf8)) break;\r\nLAB_0044d45e:\r\n      local_2c = (LDicomDS *)LDicomDS::FindFirstElement(pLVar6,(_DICOMELEMENT *)0x0,0x7fe00010,1);\r\n      if (local_2c == (LDicomDS *)0x0) goto LAB_0044d42b;\r\n      uVar10 = ((int)(*(int *)(iVar8 + 0x1be0) + (*(int *)(iVar8 + 0x1be0) >> 0x1f & 7U)) >> 3) *\r\n               *(int *)(iVar8 + 0x1bf0) * *(int *)(iVar8 + 0x1bec) * *(int *)(iVar8 + 0x1bd8);\r\n      pvVar7 = operator_new__(uVar10);\r\n      memset(pvVar7,0,uVar10);\r\n      iVar8 = LDicomDS::GetBinaryValue(pLVar6,(_DICOMELEMENT *)local_2c,pvVar7,uVar10);\r\n      if (iVar8 == 0) goto LAB_0044d42b;\r\n      memcpy((void *)(local_20 + (int)local_24),pvVar7,uVar10);\r\n      local_20 = local_20 + uVar10;\r\n      operator_delete__(pvVar7);\r\n      if (0 < *(int *)(local_30 + 0x1bf8)) {\r\n        if (pLVar6 != (LDicomDS *)0x0) {\r\n          LDicomDS::~LDicomDS(pLVar6);\r\n                    /* WARNING: Subroutine does not return */\r\n          operator_delete(pLVar6);\r\n        }\r\n        pwVar4 = ATL::CSimpleStringT<wchar_t,1>::operator_wchar_t_const_\r\n                           ((CSimpleStringT<wchar_t,1> *)local_18);\r\n        DeleteFileW(pwVar4);\r\n      }\r\n      ATL::CStringT<wchar_t,StrTraitMFC_DLL<wchar_t,ATL::ChTraitsCRT<wchar_t>_>_>::\r\n      ~CStringT<wchar_t,StrTraitMFC_DLL<wchar_t,ATL::ChTraitsCRT<wchar_t>_>_>(local_18);\r\n      local_8 = (uint)local_8._1_3_ << 8;\r\n      ATL::CStringT<wchar_t,StrTraitMFC_DLL<wchar_t,ATL::ChTraitsCRT<wchar_t>_>_>::\r\n      ~CStringT<wchar_t,StrTraitMFC_DLL<wchar_t,ATL::ChTraitsCRT<wchar_t>_>_>(local_1c);\r\n      param_1 = local_34;\r\n      uVar10 = local_3c;\r\n      puVar11 = local_38;\r\n    }\r\n    CDcmCompressor::CDcmCompressor(local_7c,(wchar_t *)0x0);\r\n    local_8._0_1_ = 3;\r\n    pCVar3 = (CStringT<wchar_t,class_StrTraitMFC_DLL<wchar_t,class_ATL::ChTraitsCRT<wchar_t>_>_> *)\r\n             FUN_00458ad0(local_28);\r\n    local_8._0_1_ = 4;\r\n    ATL::CStringT<wchar_t,StrTraitMFC_DLL<wchar_t,ATL::ChTraitsCRT<wchar_t>_>_>::operator=\r\n              (local_1c,pCVar3);\r\n    local_8._0_1_ = 3;\r\n    ATL::CStringT<wchar_t,StrTraitMFC_DLL<wchar_t,ATL::ChTraitsCRT<wchar_t>_>_>::\r\n    ~CStringT<wchar_t,StrTraitMFC_DLL<wchar_t,ATL::ChTraitsCRT<wchar_t>_>_>(local_28);\r\n    ATL::CStringT<wchar_t,StrTraitMFC_DLL<wchar_t,ATL::ChTraitsCRT<wchar_t>_>_>::operator=\r\n              (local_18,(CStringT<wchar_t,class_StrTraitMFC_DLL<wchar_t,class_ATL::ChTraitsCRT<wchar_t>_>_>\r\n                         *)local_1c);\r\n    ATL::CStringT<wchar_t,StrTraitMFC_DLL<wchar_t,ATL::ChTraitsCRT<wchar_t>_>_>::Replace\r\n              (local_18,(wchar_t *)&PTR_DAT_006cbf54,L\"decomp\");\r\n    pwVar4 = ATL::CSimpleStringT<wchar_t,1>::GetBuffer((CSimpleStringT<wchar_t,1> *)local_18,0);\r\n    pwVar5 = ATL::CSimpleStringT<wchar_t,1>::GetBuffer((CSimpleStringT<wchar_t,1> *)local_1c,0);\r\n    iVar2 = CDcmCompressor::Convert(local_7c,0,0,pwVar5,pwVar4);\r\n    if (iVar2 != 0) {\r\n      local_2c = operator_new(0x1520);\r\n      local_8._0_1_ = 5;\r\n      if (local_2c == (LDicomDS *)0x0) {\r\n        pLVar6 = (LDicomDS *)0x0;\r\n      }\r\n      else {\r\n        pLVar6 = (LDicomDS *)LDicomDS::LDicomDS(local_2c,(wchar_t *)0x0);\r\n      }\r\n      local_8._0_1_ = 3;\r\n      pwVar4 = ATL::CSimpleStringT<wchar_t,1>::GetBuffer((CSimpleStringT<wchar_t,1> *)local_18,0);\r\n      uVar1 = LDicomDS::LoadDS(pLVar6,pwVar4,0x200);\r\n      if (uVar1 == 0) {\r\n        local_8._0_1_ = 2;\r\n        CDcmCompressor::~CDcmCompressor(local_7c);\r\n        goto LAB_0044d45e;\r\n      }\r\n      if (pLVar6 != (LDicomDS *)0x0) {\r\n        LDicomDS::~LDicomDS(pLVar6);\r\n                    /* WARNING: Subroutine does not return */\r\n        operator_delete(pLVar6);\r\n      }\r\n    }\r\n    local_8._0_1_ = 2;\r\n    CDcmCompressor::~CDcmCompressor(local_7c);\r\nLAB_0044d42b:\r\n    ATL::CStringT<wchar_t,StrTraitMFC_DLL<wchar_t,ATL::ChTraitsCRT<wchar_t>_>_>::\r\n    ~CStringT<wchar_t,StrTraitMFC_DLL<wchar_t,ATL::ChTraitsCRT<wchar_t>_>_>(local_18);\r\n    ATL::CStringT<wchar_t,StrTraitMFC_DLL<wchar_t,ATL::ChTraitsCRT<wchar_t>_>_>::\r\n    ~CStringT<wchar_t,StrTraitMFC_DLL<wchar_t,ATL::ChTraitsCRT<wchar_t>_>_>(local_1c);\r\n  }\r\n  ExceptionList = local_10;\r\n  return false;\r\n}\r\n\r\n",
+    "signature": "bool __fastcall FUN_0044d260(int param_1);"
+  },
+  "summary": "Pseudo-C for FUN_0044d260 from the Deep engine (156 lines).",
+  "confidence": "derived",
+  "authority": "original-files",
+  "environment": {
+    "clean_room": false,
+    "engine": "ghidra",
+    "engine_version": "12.1.4",
+    "host": "windows-x86_64"
+  },
+  "limitations": [
+    {
+      "code": "deep_engine",
+      "message": "the pseudo-C comes from the external Deep engine (Ghidra), not the original source"
+    }
+  ],
+  "coverage": {
+    "status": "unknown"
+  },
+  "locations": [
+    {
+      "kind": "address",
+      "value": "0x44d260"
+    }
+  ],
+  "links": [],
+  "carries_target_content": true
+}

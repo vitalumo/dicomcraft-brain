@@ -1,0 +1,350 @@
+{
+  "id": "ev_9eceb7af1da48023b20c78aa2880512fe7f69d805216a2c71bae255bf64a53e9",
+  "subject": {
+    "kind": "pe",
+    "sha256": "06b0963f378b21bc4ad3ace06657f65b42d7105f7557dc2d2b935b0ca01840cb",
+    "name": "PacsPlusDV.exe"
+  },
+  "operation": "native_strings_find",
+  "params": {
+    "case_sensitive": false,
+    "limit": 60,
+    "mode": "regex",
+    "offset": 0,
+    "pattern": "(window ?center|window ?width|rescale|VOI|MONOCHROME|Photometric|W/L|decomp|\\.dcm)"
+  },
+  "result": {
+    "matches": [
+      {
+        "address": "0x6c13c8",
+        "references": [],
+        "section": ".rdata",
+        "text": "Decomp"
+      },
+      {
+        "address": "0x6c7db8",
+        "references": [],
+        "section": ".rdata",
+        "text": "W/L ROI Size"
+      },
+      {
+        "address": "0x6c96d4",
+        "references": [],
+        "section": ".rdata",
+        "text": "default.dcm"
+      },
+      {
+        "address": "0x6cbf5c",
+        "references": [
+          {
+            "from": "0x44d37e",
+            "function": "sub_44d260"
+          }
+        ],
+        "section": ".rdata",
+        "text": "decomp"
+      },
+      {
+        "address": "0x6cbf6c",
+        "references": [],
+        "section": ".rdata",
+        "text": "%s%s%03d.dcm"
+      },
+      {
+        "address": "0x6cbf88",
+        "references": [],
+        "section": ".rdata",
+        "text": "%s.dcm"
+      },
+      {
+        "address": "0x6cbfa8",
+        "references": [],
+        "section": ".rdata",
+        "text": "%s\\%s.dcm"
+      },
+      {
+        "address": "0x6cbfbc",
+        "references": [],
+        "section": ".rdata",
+        "text": "MONOCHROME1"
+      },
+      {
+        "address": "0x6cc72c",
+        "references": [
+          {
+            "from": "0x450654",
+            "function": "sub_4503b0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "DICOM File (*.dcm)|*.dcm|"
+      },
+      {
+        "address": "0x6cdc92",
+        "references": [],
+        "section": ".rdata",
+        "text": "F%s%02d%02d%02d%03d%d.dcm"
+      },
+      {
+        "address": "0x6cfaf2",
+        "references": [],
+        "section": ".rdata",
+        "text": "W/L : %6d / %6d "
+      },
+      {
+        "address": "0x6d1ba8",
+        "references": [],
+        "section": ".rdata",
+        "text": "DICOMFiles (*.dcm)|*.dcm|All Files(*.*)|*.*||"
+      },
+      {
+        "address": "0x6d3bd4",
+        "references": [],
+        "section": ".rdata",
+        "text": "%s/Debug/print_save_%d.dcm"
+      },
+      {
+        "address": "0x6da860",
+        "references": [
+          {
+            "from": "0x4ced42",
+            "function": "sub_4ce8a0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "Exam(PID:%s) - W/L of all image was reset"
+      },
+      {
+        "address": "0x6da8b8",
+        "references": [
+          {
+            "from": "0x4ced14",
+            "function": "sub_4ce8a0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "Exam(PID:%s) - W/L of selected image was reset."
+      },
+      {
+        "address": "0x6ddf38",
+        "references": [
+          {
+            "from": "0x4e7ea6",
+            "function": "sub_4e7ea0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "\\default.dcm"
+      },
+      {
+        "address": "0x6e0578",
+        "references": [],
+        "section": ".rdata",
+        "text": "[W/L: %5d / %5d]"
+      },
+      {
+        "address": "0x6e116c",
+        "references": [],
+        "section": ".rdata",
+        "text": "Photometric : %s [%d]"
+      },
+      {
+        "address": "0x6e641c",
+        "references": [
+          {
+            "from": "0x513ae0",
+            "function": "sub_513330"
+          }
+        ],
+        "section": ".rdata",
+        "text": "PRINT_RESCALE"
+      },
+      {
+        "address": "0x6f5660",
+        "references": [
+          {
+            "from": "0x5926d7",
+            "function": "sub_592680"
+          }
+        ],
+        "section": ".rdata",
+        "text": "SELECT * FROM REPORTTAB_VOICE WHERE STUDYKEY = :1"
+      },
+      {
+        "address": "0x6fb188",
+        "references": [
+          {
+            "from": "0x59a4ba",
+            "function": "sub_59a470"
+          }
+        ],
+        "section": ".rdata",
+        "text": "SELECT COUNT(*) FROM REPORTTAB_VOICE WHERE STUDYKEY = :1"
+      },
+      {
+        "address": "0x6fb200",
+        "references": [
+          {
+            "from": "0x59a6ef",
+            "function": "sub_59a660"
+          }
+        ],
+        "section": ".rdata",
+        "text": "INSERT INTO REPORTTAB_VOICE ( StudyKey, PID, PName, AccessNum, StudyDate, StudyTime, FilePath,FileName, ststorageid,InsertDate, InsertTime,\tvoicelength,\tRecordDate,\tRecordTime,\tUSERID, USERNAME ) VALUES ( :1, :2, :3, :4, :5, :6, :7, :8, :9, :10, :11, :12, :13, :14, :15, :16 )"
+      },
+      {
+        "address": "0x6fb470",
+        "references": [
+          {
+            "from": "0x59aaad",
+            "function": "sub_59aa20"
+          }
+        ],
+        "section": ".rdata",
+        "text": "UPDATE REPORTTAB_VOICE SET PID=:1, PName=:2, AccessNum=:3, StudyDate=:4, StudyTime=:5, FilePath=:6, FileName=:7, ststorageid=:8, InsertDate=:9, InsertTime=:10, voicelength=:11, RecordDate=:12, RecordTime=:13, USERID=:14, USERNAME=:15 WHERE StudyKey=:16 "
+      },
+      {
+        "address": "0x717360",
+        "references": [
+          {
+            "from": "0x5fa8be",
+            "function": "sub_5fa860"
+          }
+        ],
+        "section": ".rdata",
+        "text": "PPVoiceAudio.ini"
+      },
+      {
+        "address": "0x76071a",
+        "references": [],
+        "section": ".rdata",
+        "text": "?ParseModalityAndVOILUT@CDemoGraphicParser@@QAEXPAVCDcmDataSet@@AAVCDemoGraphicData@@@Z"
+      },
+      {
+        "address": "0x7706ac",
+        "references": [],
+        "section": ".rdata",
+        "text": "?ApplyVOILUT@LBitmap@@UAEHPAGPAU_DICOMLUTDESCRIPTOR@@I@Z"
+      },
+      {
+        "address": "0x7706e8",
+        "references": [],
+        "section": ".rdata",
+        "text": "?ApplyLinearVOILUT@LBitmap@@UAEHNNI@Z"
+      },
+      {
+        "address": "0x770fca",
+        "references": [],
+        "section": ".rdata",
+        "text": "?GetLinearVOILUT@LBitmap@@UAEHPAN0I@Z"
+      },
+      {
+        "address": "0x772c18",
+        "references": [],
+        "section": ".rdata",
+        "text": "?CreateVoiceAudio@VoiceAudioFactory@@SAPAVIVoiceAudio@@XZ"
+      },
+      {
+        "address": "0x772c52",
+        "references": [],
+        "section": ".rdata",
+        "text": "PPVoiceAudioU.dll"
+      },
+      {
+        "address": "0x9a87b2",
+        "references": [],
+        "section": ".rsrc",
+        "text": "&W/L Preset"
+      },
+      {
+        "address": "0x9a87ce",
+        "references": [],
+        "section": ".rsrc",
+        "text": "Edit &W/L Preset..."
+      },
+      {
+        "address": "0x9ad42c",
+        "references": [],
+        "section": ".rsrc",
+        "text": "Window/Level"
+      },
+      {
+        "address": "0x9ade38",
+        "references": [],
+        "section": ".rsrc",
+        "text": "W/L : "
+      },
+      {
+        "address": "0x9b250e",
+        "references": [],
+        "section": ".rsrc",
+        "text": "Window/Level Flip/Rotater"
+      },
+      {
+        "address": "0x9b3964",
+        "references": [],
+        "section": ".rsrc",
+        "text": "Name (W/L)"
+      },
+      {
+        "address": "0x9b5c78",
+        "references": [],
+        "section": ".rsrc",
+        "text": "Use W/L ROI Window"
+      },
+      {
+        "address": "0x9b74b0",
+        "references": [],
+        "section": ".rsrc",
+        "text": "Recording Item :  W/L, Sharpen, Rotation, Inverse, Zoom, Panning"
+      },
+      {
+        "address": "0x9c1562",
+        "references": [],
+        "section": ".rsrc",
+        "text": "PACSPLUS Workstation 5.1\n\nPPW5.1\nPPW5.1 Files (*.dcm)\n.dcm\nPPW5.1.Document\nPPW5.1 Document"
+      },
+      {
+        "address": "0x9c2076",
+        "references": [],
+        "section": ".rsrc",
+        "text": "W/L Preset Setting\nW/L Preset"
+      },
+      {
+        "address": "0x9c3470",
+        "references": [],
+        "section": ".rsrc",
+        "text": "Auto W/L\nAuto W/L"
+      },
+      {
+        "address": "0x9c49a4",
+        "references": [],
+        "section": ".rsrc",
+        "text": "Reset Window Level\nReset W/L$Reset All Window Level\nReset All W/L"
+      }
+    ],
+    "total": 42
+  },
+  "summary": "42 strings match \"(window ?center|window ?width|rescale|VOI|MONOCHROME|Photometric|W/L|decomp|\\.dcm)\".",
+  "confidence": "observed",
+  "authority": "original-files",
+  "environment": {
+    "clean_room": false,
+    "engine": "builtin",
+    "engine_version": "0.6.1",
+    "host": "windows-x86_64"
+  },
+  "limitations": [
+    {
+      "code": "data_sections_only",
+      "message": "only strings stored in the file are searched (absence is not proof)"
+    }
+  ],
+  "coverage": {
+    "status": "complete",
+    "examined": 42,
+    "total": 42
+  },
+  "locations": [],
+  "links": []
+}

@@ -1,0 +1,50 @@
+{
+  "id": "ev_9c786e7b2ddffcde2ded74f54799f0f8f4fc93eca02a792571ec673c7b31164c",
+  "subject": {
+    "kind": "pe",
+    "sha256": "06b0963f378b21bc4ad3ace06657f65b42d7105f7557dc2d2b935b0ca01840cb",
+    "name": "PacsPlusDV.exe"
+  },
+  "operation": "native_strings_find",
+  "params": {
+    "case_sensitive": false,
+    "limit": 1,
+    "mode": "literal",
+    "offset": 0,
+    "pattern": "x"
+  },
+  "result": {
+    "matches": [
+      {
+        "address": "0x6be34c",
+        "references": [],
+        "section": ".rdata",
+        "text": "Exception thrown in destructor"
+      }
+    ],
+    "total": 2210
+  },
+  "summary": "2210 strings match \"x\".",
+  "confidence": "observed",
+  "authority": "original-files",
+  "environment": {
+    "clean_room": false,
+    "engine": "builtin",
+    "engine_version": "0.6.1",
+    "host": "windows-x86_64"
+  },
+  "limitations": [
+    {
+      "code": "data_sections_only",
+      "message": "only strings stored in the file are searched (absence is not proof)"
+    }
+  ],
+  "coverage": {
+    "status": "partial",
+    "examined": 1,
+    "total": 2210,
+    "next_offset": 1
+  },
+  "locations": [],
+  "links": []
+}

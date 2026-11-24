@@ -1,0 +1,49 @@
+{
+  "id": "ev_5a00703e21eab683baf4feb34e8c8c788e1e15392cfbd8d24613b8bd03c5ff2b",
+  "subject": {
+    "kind": "pe",
+    "sha256": "06b0963f378b21bc4ad3ace06657f65b42d7105f7557dc2d2b935b0ca01840cb",
+    "name": "PacsPlusDV.exe"
+  },
+  "operation": "native_name_xrefs_list",
+  "params": {
+    "name": "?LoadDS@LDicomDS@@QAEGPA_WG@Z"
+  },
+  "result": {
+    "address": "0x6bb328",
+    "also_via": [],
+    "found": true,
+    "name": "?LoadDS@LDicomDS@@QAEGPA_WG@Z",
+    "references": [
+      {
+        "from": "0x44d3fb",
+        "function": "sub_44d260",
+        "kind": "import",
+        "to": "0x6bb328"
+      }
+    ]
+  },
+  "summary": "?LoadDS@LDicomDS@@QAEGPA_WG@Z (0x6bb328) is referenced from 1 places.",
+  "confidence": "derived",
+  "authority": "original-files",
+  "environment": {
+    "clean_room": false,
+    "engine": "builtin",
+    "engine_version": "0.6.1",
+    "host": "windows-x86_64"
+  },
+  "limitations": [],
+  "coverage": {
+    "status": "complete",
+    "examined": 1,
+    "total": 1
+  },
+  "locations": [
+    {
+      "kind": "address",
+      "value": "0x6bb328",
+      "label": "?LoadDS@LDicomDS@@QAEGPA_WG@Z"
+    }
+  ],
+  "links": []
+}

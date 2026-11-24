@@ -1,0 +1,269 @@
+{
+  "id": "ev_d65cc754551464ed505ac376d771b06274bd1dd9a59829d90ddc9081e379c527",
+  "subject": {
+    "kind": "pe",
+    "sha256": "06b0963f378b21bc4ad3ace06657f65b42d7105f7557dc2d2b935b0ca01840cb",
+    "name": "PacsPlusDV.exe"
+  },
+  "operation": "native_strings_find",
+  "params": {
+    "case_sensitive": false,
+    "limit": 100,
+    "mode": "regex",
+    "offset": 0,
+    "pattern": "(dicom|dcm|load|open|decompress|transfer|pixel|window|LEAD).*(fail|error|cannot|can't|not)"
+  },
+  "result": {
+    "matches": [
+      {
+        "address": "0x6be622",
+        "references": [],
+        "section": ".rdata",
+        "text": "@Load banner fail"
+      },
+      {
+        "address": "0x6c3888",
+        "references": [],
+        "section": ".rdata",
+        "text": "To load exam information failed"
+      },
+      {
+        "address": "0x6c3f6c",
+        "references": [],
+        "section": ".rdata",
+        "text": "Scout Window Creation Failed"
+      },
+      {
+        "address": "0x6c46c8",
+        "references": [],
+        "section": ".rdata",
+        "text": "Dicom Print Fail: "
+      },
+      {
+        "address": "0x6c4788",
+        "references": [],
+        "section": ".rdata",
+        "text": "Dicom Print Module Not Found"
+      },
+      {
+        "address": "0x6c48ac",
+        "references": [],
+        "section": ".rdata",
+        "text": "DICOM Printing is failed : %s"
+      },
+      {
+        "address": "0x6c7164",
+        "references": [],
+        "section": ".rdata",
+        "text": "Download failed."
+      },
+      {
+        "address": "0x6c71cc",
+        "references": [
+          {
+            "from": "0x42f648",
+            "function": "sub_42f1d0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "Download Fail! (%ld)\n"
+      },
+      {
+        "address": "0x6c71f8",
+        "references": [
+          {
+            "from": "0x42f626",
+            "function": "sub_42f1d0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "Download Fail! Remote(%ld)\n"
+      },
+      {
+        "address": "0x6ca760",
+        "references": [],
+        "section": ".rdata",
+        "text": "DicomDir File Not Found"
+      },
+      {
+        "address": "0x6cd138",
+        "references": [
+          {
+            "from": "0x45b45f",
+            "function": "sub_45b250"
+          }
+        ],
+        "section": ".rdata",
+        "text": "Download Fail!\n"
+      },
+      {
+        "address": "0x6cd158",
+        "references": [
+          {
+            "from": "0x45b402",
+            "function": "sub_45b250"
+          }
+        ],
+        "section": ".rdata",
+        "text": "Load Fail! %s\n"
+      },
+      {
+        "address": "0x6cdc2c",
+        "references": [],
+        "section": ".rdata",
+        "text": "Mapi Load Failed"
+      },
+      {
+        "address": "0x6d20a8",
+        "references": [],
+        "section": ".rdata",
+        "text": "DICOM Network Start Failed"
+      },
+      {
+        "address": "0x6d3b22",
+        "references": [],
+        "section": ".rdata",
+        "text": "ave Dicom Print Information fail"
+      },
+      {
+        "address": "0x6d7d38",
+        "references": [],
+        "section": ".rdata",
+        "text": "Open Exam Failed"
+      },
+      {
+        "address": "0x6da644",
+        "references": [],
+        "section": ".rdata",
+        "text": "DICOM file upload fail"
+      },
+      {
+        "address": "0x6df648",
+        "references": [],
+        "section": ".rdata",
+        "text": "The LEADTOOLS DLL are not loaded"
+      },
+      {
+        "address": "0x6dfac0",
+        "references": [
+          {
+            "from": "0x4f3aa1",
+            "function": "sub_4f3260"
+          }
+        ],
+        "section": ".rdata",
+        "text": "Upload failed. %s=>%s"
+      },
+      {
+        "address": "0x70eea0",
+        "references": [
+          {
+            "from": "0x5b888d",
+            "function": "sub_5b8840"
+          }
+        ],
+        "section": ".rdata",
+        "text": "CREATE TABLE PixelCalibPreset\t\t\t\t\t\t\t\t(\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\tMANUFACTURER\tvarchar(225)\tNOT NULL,\t\t\t\t\tSTATION_NAME\tvarchar(255)\tNOT NULL,\t\t\t\t\tBODYPART\t\tvarchar(255)\tNOT NULL,\t\t\t\t\tSCALE_X\t\t\tFLOAT\t\t\t\t\t,\t\t\t\t\tSCALE_Y\t\t\tFLOAT\t\t\t\t\t\t\t\t)\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t"
+      },
+      {
+        "address": "0x7120e8",
+        "references": [
+          {
+            "from": "0x5bf424",
+            "function": "sub_5bf320"
+          }
+        ],
+        "section": ".rdata",
+        "text": "insert into DicomPrintServer ( AETitle, HostName, Port, MediumType,Magnification, Orientation, PrintType, Destination,Priority,FilmSize, Trim, MinValue,MaxValue, Border,Empty, IsUseMax,IsUseMin,IsUseBorder, IsUseEmpty, IsUseReal, RealHeight, RealWidth, AnnotationID, Configuration1, Configuration2, Configuration3,Configuration4) values (:1, :2, :3, :4, :5, :6, :7, :8, :9, :10, :11, :12, :13, :14, :15, :16, :17, :18, :19, :20, :21, :22, :23, :24, :25, :26, :27 )"
+      },
+      {
+        "address": "0x713a20",
+        "references": [],
+        "section": ".rdata",
+        "text": "CREATE TABLE PixelCalibPreset (  MANUFACTURER varchar(225) NOT NULL,  STATION_NAME varchar(255) NOT NULL,  BODYPART varchar(255)\tNOT NULL,  SCALE_X FLOAT,  SCALE_Y FLOAT )"
+      },
+      {
+        "address": "0x7173b8",
+        "references": [
+          {
+            "from": "0x5fb47a",
+            "function": "sub_5fb0d0"
+          }
+        ],
+        "section": ".rdata",
+        "text": "Download failed. %s=>%s"
+      },
+      {
+        "address": "0x7185d0",
+        "references": [],
+        "section": ".rdata",
+        "text": "ICMP.dll load failed."
+      },
+      {
+        "address": "0x9b6870",
+        "references": [],
+        "section": ".rsrc",
+        "text": "Opened Exam is not expand"
+      },
+      {
+        "address": "0x9b7bfa",
+        "references": [],
+        "section": ".rsrc",
+        "text": "DICOM Key Image Note"
+      },
+      {
+        "address": "0x9c1a2e",
+        "references": [],
+        "section": ".rsrc",
+        "text": "Windows socket initialize fail."
+      },
+      {
+        "address": "0x9c20b4",
+        "references": [],
+        "section": ".rsrc",
+        "text": "Full Screen\nFull Screen/Dicom overlay show/hide\nDicom overlay show/hide1ROI/Annotation show/hide\nROI/Annotation show/hide"
+      },
+      {
+        "address": "0x9c68f4",
+        "references": [],
+        "section": ".rsrc",
+        "text": "NicName%Remote Dicom Server Connection Failed"
+      },
+      {
+        "address": "0x9c6f7c",
+        "references": [],
+        "section": ".rsrc",
+        "text": "Dicomdir File Create Fail"
+      },
+      {
+        "address": "0x9c809e",
+        "references": [],
+        "section": ".rsrc",
+        "text": "Open Image Error\rView Position"
+      }
+    ],
+    "total": 31
+  },
+  "summary": "31 strings match \"(dicom|dcm|load|open|decompress|transfer|pixel|window|LEAD).*(fail|error|cannot|can't|not)\".",
+  "confidence": "observed",
+  "authority": "original-files",
+  "environment": {
+    "clean_room": false,
+    "engine": "builtin",
+    "engine_version": "0.6.1",
+    "host": "windows-x86_64"
+  },
+  "limitations": [
+    {
+      "code": "data_sections_only",
+      "message": "only strings stored in the file are searched (absence is not proof)"
+    }
+  ],
+  "coverage": {
+    "status": "complete",
+    "examined": 31,
+    "total": 31
+  },
+  "locations": [],
+  "links": []
+}

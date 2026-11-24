@@ -1,0 +1,43 @@
+{
+  "revision": 5,
+  "brief": {
+    "question": "How does PacsPlusDV load and display DICOM, where do its frequent load/display errors come from, and how can a rebuilt viewer avoid them?",
+    "purpose": "Rebuild a robust DICOM viewer for the user (Rust/egui) that opens and displays DICOM without the original's errors.",
+    "targets": [
+      "C:\\PACSPLUS\\PPW 5.1\\PacsPlusDV.exe"
+    ],
+    "constraints": [],
+    "done_when": "A Rust/egui viewer builds, opens DICOM files/folders (many transfer syntaxes, multi-frame, odd files) with clear error messages instead of crashes, and passes rebuild_check."
+  },
+  "plan": [],
+  "hypotheses": [],
+  "findings": [
+    {
+      "id": "fnd_1",
+      "statement": "Image load (FUN_0045b250 @0x45b250): if the file is missing or smaller than 0x800 (2048) bytes, or CDcmDataSet::Load fails, the viewer silently substitutes \"\\default.dcm\" (FUN_004e7ea0) instead of reporting why; if CDcmLoader::GetBitmap2 fails nothing is shown. Errors are hidden rather than explained.",
+      "evidence_ids": [
+        "ev_789726ba27c2e53c285562dad3e537c65aa7a0f108e51854ba9adf261d5b4cc8",
+        "ev_9eceb7af1da48023b20c78aa2880512fe7f69d805216a2c71bae255bf64a53e9"
+      ],
+      "confidence": "derived"
+    },
+    {
+      "id": "fnd_2",
+      "statement": "Multi-frame merge (FUN_0044d260 @0x44d260): compressed frames are decompressed by CDcmCompressor::Convert into a temporary \"decomp\" file on disk and reloaded with LDicomDS::LoadDS; each frame is memcpy'd into a buffer sized from the first image's (bits/8)*width*height*frames with no per-frame bounds check, so frames of different size overflow the buffer.",
+      "evidence_ids": [
+        "ev_3f8d3b42a6db0bf572d9e285fccdfba25f6239cb76dab9094d7c92260a988ca0"
+      ],
+      "confidence": "derived"
+    },
+    {
+      "id": "fnd_3",
+      "statement": "The recorded crash (PPWERRORLOG.TXT, 2026-11-11 12:56:56) is an unhandled C++ exception (0xe06d7363) whose stack holds \"[Oracle][ODBC] Invalid transaction state\", right after ORA-03135/ORA-03114 disconnects in Log/20261110-PPW5.log: the database link dropping, not a DICOM file, crashed the program that time.",
+      "evidence_ids": [
+        "ev_389b7be01d016d96006f2e40bab64d7dbcba003c7decb2af749d0a5799b44b49"
+      ],
+      "confidence": "observed"
+    }
+  ],
+  "handoff": "Rust/egui DICOM viewer in app/ builds and passes rebuild_check (build + screenshot). Build quirks: project path has Korean \"문서\" which breaks the GNU linker, so app/.cargo/config.toml sets target-dir C:/Users/BUMIN/cargo-target/pacsplusdv and app/target is a junction to it; raw-dylib crates need dlltool from C:/Users/BUMIN/devtools/w64devkit (rustflags in config); Cargo.lock pins chrono 0.4.39, parking_lot 0.12.3/core 0.9.10, libloading 0.8.6, arboard 3.4.1, home 0.5.9. Rust installed via rustup GNU host. Viewer: --scan <folder> decodes all files and prints a report (191/191 of C:\\PACSPLUS\\PPW 5.1\\Image OK); damaged-file fallbacks verified (no meta, no preamble, truncated native/JPEG, wrong TS sniffed). Findings fnd_1..3 record original's hidden-placeholder behavior (0x45b250), temp-file multiframe merge (0x44d260) and Oracle-disconnect crash. Not done: PACS network/DB worklist (decided out of scope), JPEG-LS, original W/L preset values.",
+  "updated": "2026-11-12T06:20:11Z"
+}

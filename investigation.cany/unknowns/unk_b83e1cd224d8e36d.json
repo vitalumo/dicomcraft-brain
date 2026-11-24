@@ -1,0 +1,14 @@
+{
+  "id": "unk_b83e1cd224d8e36d",
+  "revision": 1,
+  "question": "Which items of the Korean PACS certification standard must this viewer meet? The exact checklist was not available; only an access log, measurement disclaimers and unit display were added.",
+  "severity": "high",
+  "domain": "compliance",
+  "status": "open",
+  "probes": [
+    "Get the certification checklist the person needs to meet (issuing body, version)",
+    "Map each item to a feature and test"
+  ],
+  "evidence_for": [],
+  "evidence_against": []
+}

@@ -1,0 +1,117 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+mod annot;
+mod app;
+mod dicom_load;
+mod library;
+mod phantom;
+mod quant;
+mod render;
+
+use std::path::PathBuf;
+
+fn crash_log_path() -> PathBuf {
+    let base = std::env::var_os("LOCALAPPDATA").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
+    base.join("DicomViewer").join("error-log.txt")
+}
+
+fn main() {
+    // Record unexpected errors to a log instead of losing them.
+    std::panic::set_hook(Box::new(|info| {
+        let path = crash_log_path();
+        if let Some(dir) = path.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        let msg = format!("{:?} {}\n", std::time::SystemTime::now(), info);
+        use std::io::Write;
+        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(&path) {
+            let _ = f.write_all(msg.as_bytes());
+        }
+        eprintln!("{msg}");
+    }));
+
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let mut screenshot: Option<PathBuf> = None;
+    let mut open: Vec<PathBuf> = Vec::new();
+    let mut layout = (1usize, 1usize);
+    let mut active = 0usize;
+    let mut pick: Vec<String> = Vec::new();
+    let mut test_roi = false;
+    let mut r2_mask = false;
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--layout" => {
+                // e.g. --layout 2x2 : start with the screen split into panes
+                if let Some((r, c)) = args.get(i + 1).and_then(|v| v.split_once(['x', 'X'])) {
+                    layout = (r.parse().unwrap_or(1usize).clamp(1, 2), c.parse().unwrap_or(1usize).clamp(1, 2));
+                }
+                i += 1;
+            }
+            "--pick" => {
+                // put the series whose description contains this text into the next pane
+                if let Some(t) = args.get(i + 1) {
+                    pick.push(t.clone());
+                }
+                i += 1;
+            }
+            "--test-roi" => test_roi = true,
+            "--r2-mask" => r2_mask = true,
+            "--active" => {
+                active = args.get(i + 1).and_then(|v| v.parse().ok()).unwrap_or(0usize).min(3);
+                i += 1;
+            }
+            "--screenshot" => {
+                screenshot = args.get(i + 1).map(PathBuf::from);
+                i += 1;
+            }
+            "--series-report" => {
+                let root = args.get(i + 1).map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."));
+                println!("{}", quant::series_report(&root));
+                return;
+            }
+            "--scan" => {
+                let root = args.get(i + 1).map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."));
+                let report = library::scan_report(&root);
+                println!("{report}");
+                return;
+            }
+            other => open.push(PathBuf::from(other)),
+        }
+        i += 1;
+    }
+
+    let mut viewport = egui::ViewportBuilder::default()
+        .with_title("DICOM 뷰어")
+        .with_inner_size([1360.0, 860.0])
+        .with_min_inner_size([800.0, 520.0]);
+    if let Ok(img) = image::load_from_memory(include_bytes!("../installer/app.png")) {
+        let rgba = img.to_rgba8();
+        let (w, h) = rgba.dimensions();
+        viewport = viewport.with_icon(egui::IconData { rgba: rgba.into_raw(), width: w, height: h });
+    }
+    if screenshot.is_some() {
+        viewport = viewport.with_active(false);
+        #[cfg(windows)]
+        {
+            viewport = viewport.with_window_level(egui::WindowLevel::AlwaysOnBottom);
+        }
+    }
+    let options = eframe::NativeOptions { viewport, ..Default::default() };
+    let result = eframe::run_native(
+        "DICOM 뷰어",
+        options,
+        Box::new(move |cc| {
+            let mut app = app::ViewerApp::new(cc, open, screenshot, layout, active);
+            app.pick = pick;
+            app.test_roi = test_roi;
+            if r2_mask {
+                app.r2_mask_on = true;
+            }
+            Ok(Box::new(app))
+        }),
+    );
+    if let Err(e) = result {
+        eprintln!("창을 열 수 없습니다: {e}");
+    }
+}

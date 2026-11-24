@@ -1,0 +1,202 @@
+{
+  "id": "ev_fe5998b1306b604062aedb22cdd214b5d21b4bc85d13391adb1d70053f55458b",
+  "subject": {
+    "kind": "pe",
+    "sha256": "806ecb8360b8fc5a18c6f7595f6d634bfd6b3a74e0f0f33e64ed0b10d32348a8",
+    "name": "dicom-viewer.exe"
+  },
+  "operation": "native_library_calls_list",
+  "params": {
+    "contains": null,
+    "kind": null,
+    "limit": 1,
+    "offset": 0,
+    "path": "C:\\Users\\BUMIN\\cargo-target\\pacsplusdv\\release\\dicom-viewer.exe"
+  },
+  "result": {
+    "bound_modules": [],
+    "format": "pe",
+    "imports": [
+      {
+        "hint": 293,
+        "kind": "normal",
+        "library": "KERNEL32.dll",
+        "name": "DeleteCriticalSection",
+        "slot": "0x140e536e0"
+      }
+    ],
+    "libraries": [
+      {
+        "by_ordinal_only": 0,
+        "imports": 9,
+        "kinds": [
+          "normal"
+        ],
+        "name": "KERNEL32.dll"
+      },
+      {
+        "by_ordinal_only": 0,
+        "imports": 2,
+        "kinds": [
+          "normal"
+        ],
+        "name": "advapi32.dll"
+      },
+      {
+        "by_ordinal_only": 0,
+        "imports": 3,
+        "kinds": [
+          "normal"
+        ],
+        "name": "api-ms-win-core-synch-l1-2-0.dll"
+      },
+      {
+        "by_ordinal_only": 0,
+        "imports": 1,
+        "kinds": [
+          "normal"
+        ],
+        "name": "bcryptprimitives.dll"
+      },
+      {
+        "by_ordinal_only": 0,
+        "imports": 2,
+        "kinds": [
+          "normal"
+        ],
+        "name": "dwmapi.dll"
+      },
+      {
+        "by_ordinal_only": 0,
+        "imports": 13,
+        "kinds": [
+          "normal"
+        ],
+        "name": "gdi32.dll"
+      },
+      {
+        "by_ordinal_only": 0,
+        "imports": 6,
+        "kinds": [
+          "normal"
+        ],
+        "name": "imm32.dll"
+      },
+      {
+        "by_ordinal_only": 0,
+        "imports": 125,
+        "kinds": [
+          "normal"
+        ],
+        "name": "kernel32.dll"
+      },
+      {
+        "by_ordinal_only": 0,
+        "imports": 39,
+        "kinds": [
+          "normal"
+        ],
+        "name": "msvcrt.dll"
+      },
+      {
+        "by_ordinal_only": 0,
+        "imports": 7,
+        "kinds": [
+          "normal"
+        ],
+        "name": "ntdll.dll"
+      },
+      {
+        "by_ordinal_only": 0,
+        "imports": 7,
+        "kinds": [
+          "normal"
+        ],
+        "name": "ole32.dll"
+      },
+      {
+        "by_ordinal_only": 0,
+        "imports": 7,
+        "kinds": [
+          "normal"
+        ],
+        "name": "opengl32.dll"
+      },
+      {
+        "by_ordinal_only": 0,
+        "imports": 4,
+        "kinds": [
+          "normal"
+        ],
+        "name": "shell32.dll"
+      },
+      {
+        "by_ordinal_only": 0,
+        "imports": 1,
+        "kinds": [
+          "normal"
+        ],
+        "name": "shlwapi.dll"
+      },
+      {
+        "by_ordinal_only": 0,
+        "imports": 96,
+        "kinds": [
+          "normal"
+        ],
+        "name": "user32.dll"
+      },
+      {
+        "by_ordinal_only": 0,
+        "imports": 1,
+        "kinds": [
+          "normal"
+        ],
+        "name": "userenv.dll"
+      },
+      {
+        "by_ordinal_only": 0,
+        "imports": 1,
+        "kinds": [
+          "normal"
+        ],
+        "name": "uxtheme.dll"
+      },
+      {
+        "by_ordinal_only": 0,
+        "imports": 25,
+        "kinds": [
+          "normal"
+        ],
+        "name": "ws2_32.dll"
+      }
+    ],
+    "matching": 349,
+    "path": "C:\\Users\\BUMIN\\cargo-target\\pacsplusdv\\release\\dicom-viewer.exe",
+    "total": 349
+  },
+  "summary": "349 imported function(s) from 18 libraries.",
+  "confidence": "observed",
+  "authority": "original-files",
+  "environment": {
+    "clean_room": false,
+    "engine": "builtin",
+    "engine_version": "0.6.1",
+    "host": "windows-x86_64"
+  },
+  "limitations": [],
+  "coverage": {
+    "status": "partial",
+    "examined": 1,
+    "total": 349,
+    "next_offset": 1
+  },
+  "locations": [
+    {
+      "kind": "path",
+      "value": "C:\\Users\\BUMIN\\cargo-target\\pacsplusdv\\release\\dicom-viewer.exe"
+    }
+  ],
+  "links": [],
+  "carries_target_content": true
+}

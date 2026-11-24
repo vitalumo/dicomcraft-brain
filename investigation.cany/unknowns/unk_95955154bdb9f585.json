@@ -1,0 +1,16 @@
+{
+  "id": "unk_95955154bdb9f585",
+  "revision": 1,
+  "question": "Which specific DICOM files make the original show errors day to day? The logs only record a database (Oracle) disconnect crash, not a file failure.",
+  "severity": "medium",
+  "domain": "loading",
+  "status": "open",
+  "probes": [
+    "Ask the person for one study that errors in the original and open it in the new viewer's problem list",
+    "Run the new viewer's --scan on the PACS image folder after a failure"
+  ],
+  "evidence_for": [
+    "ev_789726ba27c2e53c285562dad3e537c65aa7a0f108e51854ba9adf261d5b4cc8"
+  ],
+  "evidence_against": []
+}

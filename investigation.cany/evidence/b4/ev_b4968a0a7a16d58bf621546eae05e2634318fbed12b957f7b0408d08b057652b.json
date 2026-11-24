@@ -1,0 +1,794 @@
+{
+  "id": "ev_b4968a0a7a16d58bf621546eae05e2634318fbed12b957f7b0408d08b057652b",
+  "subject": {
+    "kind": "pe",
+    "sha256": "06b0963f378b21bc4ad3ace06657f65b42d7105f7557dc2d2b935b0ca01840cb",
+    "name": "PacsPlusDV.exe"
+  },
+  "operation": "native_library_calls_list",
+  "params": {
+    "contains": "Ltdic",
+    "kind": null,
+    "limit": 200,
+    "offset": 0,
+    "path": null
+  },
+  "result": {
+    "bound_modules": [],
+    "format": "pe",
+    "imports": [
+      {
+        "hint": 2,
+        "kind": "normal",
+        "library": "Ltdic15u.dll",
+        "name": "??0LDicomDS@@QAE@PA_W@Z",
+        "slot": "0x6bb3a0"
+      },
+      {
+        "hint": 4,
+        "kind": "normal",
+        "library": "Ltdic15u.dll",
+        "name": "??0LDicomDir@@QAE@PA_W0@Z",
+        "slot": "0x6bb358"
+      },
+      {
+        "hint": 18,
+        "kind": "normal",
+        "library": "Ltdic15u.dll",
+        "name": "??1LDicomDS@@QAE@XZ",
+        "slot": "0x6bb37c"
+      },
+      {
+        "hint": 19,
+        "kind": "normal",
+        "library": "Ltdic15u.dll",
+        "name": "??1LDicomDir@@UAE@XZ",
+        "slot": "0x6bb350"
+      },
+      {
+        "hint": 119,
+        "kind": "normal",
+        "library": "Ltdic15u.dll",
+        "name": "?CopyDS@LDicomDS@@QAEGPAU_DICOMELEMENT@@PAV1@0@Z",
+        "slot": "0x6bb3b8"
+      },
+      {
+        "hint": 175,
+        "kind": "normal",
+        "library": "Ltdic15u.dll",
+        "name": "?DeleteElement@LDicomDS@@QAEPAU_DICOMELEMENT@@PAU2@@Z",
+        "slot": "0x6bb31c"
+      },
+      {
+        "hint": 183,
+        "kind": "normal",
+        "library": "Ltdic15u.dll",
+        "name": "?DeleteModule@LDicomDS@@QAEXI@Z",
+        "slot": "0x6bb380"
+      },
+      {
+        "hint": 211,
+        "kind": "normal",
+        "library": "Ltdic15u.dll",
+        "name": "?Find@LDicomTag@@SAPAU_DICOMTAG@@I@Z",
+        "slot": "0x6bb374"
+      },
+      {
+        "hint": 218,
+        "kind": "normal",
+        "library": "Ltdic15u.dll",
+        "name": "?FindClass@LDicomIOD@@SAPAU_DICOMIOD@@I@Z",
+        "slot": "0x6bb3e0"
+      },
+      {
+        "hint": 221,
+        "kind": "normal",
+        "library": "Ltdic15u.dll",
+        "name": "?FindFirstElement@LDicomDS@@QAEPAU_DICOMELEMENT@@PAU2@IH@Z",
+        "slot": "0x6bb314"
+      },
+      {
+        "hint": 234,
+        "kind": "normal",
+        "library": "Ltdic15u.dll",
+        "name": "?FindIndexModule@LDicomDS@@QAEPAU_DICOMMODULE@@I@Z",
+        "slot": "0x6bb38c"
+      },
+      {
+        "hint": 239,
+        "kind": "normal",
+        "library": "Ltdic15u.dll",
+        "name": "?FindModule@LDicomIOD@@SAPAU_DICOMIOD@@II@Z",
+        "slot": "0x6bb388"
+      },
+      {
+        "hint": 242,
+        "kind": "normal",
+        "library": "Ltdic15u.dll",
+        "name": "?FindNextElement@LDicomDS@@QAEPAU_DICOMELEMENT@@PAU2@H@Z",
+        "slot": "0x6bb320"
+      },
+      {
+        "hint": 258,
+        "kind": "normal",
+        "library": "Ltdic15u.dll",
+        "name": "?FreeValue@LDicomDS@@QAEXPAU_DICOMELEMENT@@@Z",
+        "slot": "0x6bb35c"
+      },
+      {
+        "hint": 279,
+        "kind": "normal",
+        "library": "Ltdic15u.dll",
+        "name": "?GetBinaryValue@LDicomDS@@QAEHPAU_DICOMELEMENT@@PAXI@Z",
+        "slot": "0x6bb39c"
+      },
+      {
+        "hint": 300,
+        "kind": "normal",
+        "library": "Ltdic15u.dll",
+        "name": "?GetChildElement@LDicomDS@@QAEPAU_DICOMELEMENT@@PAU2@H@Z",
+        "slot": "0x6bb378"
+      },
+      {
+        "hint": 301,
+        "kind": "normal",
+        "library": "Ltdic15u.dll",
+        "name": "?GetChildKey@LDicomDS@@QAEPAU_DICOMELEMENT@@PAU2@@Z",
+        "slot": "0x6bb368"
+      },
+      {
+        "hint": 310,
+        "kind": "normal",
+        "library": "Ltdic15u.dll",
+        "name": "?GetConvertValue@LDicomDS@@QAEIPAU_DICOMELEMENT@@PA_WI@Z",
+        "slot": "0x6bb310"
+      },
+      {
+        "hint": 320,
+        "kind": "normal",
+        "library": "Ltdic15u.dll",
+        "name": "?GetCountModule@LDicomDS@@QAEIXZ",
+        "slot": "0x6bb394"
+      },
+      {
+        "hint": 322,
+        "kind": "normal",
+        "library": "Ltdic15u.dll",
+        "name": "?GetCountValue@LDicomDS@@QAEIPAU_DICOMELEMENT@@@Z",
+        "slot": "0x6bb3ec"
+      },
+      {
+        "hint": 353,
+        "kind": "normal",
+        "library": "Ltdic15u.dll",
+        "name": "?GetFirst@LDicomUID@@SAPAU_DICOMUID@@XZ",
+        "slot": "0x6bb3d4"
+      },
+      {
+        "hint": 354,
+        "kind": "normal",
+        "library": "Ltdic15u.dll",
+        "name": "?GetFirst@LDicomVR@@SAPAU_DICOMVR@@XZ",
+        "slot": "0x6bb3cc"
+      },
+      {
+        "hint": 357,
+        "kind": "normal",
+        "library": "Ltdic15u.dll",
+        "name": "?GetFirstElement@LDicomDS@@QAEPAU_DICOMELEMENT@@PAU2@HH@Z",
+        "slot": "0x6bb384"
+      },
+      {
+        "hint": 358,
+        "kind": "normal",
+        "library": "Ltdic15u.dll",
+        "name": "?GetFirstKey@LDicomDS@@QAEPAU_DICOMELEMENT@@PAU2@H@Z",
+        "slot": "0x6bb36c"
+      },
+      {
+        "hint": 367,
+        "kind": "normal",
+        "library": "Ltdic15u.dll",
+        "name": "?GetImage@LDicomDS@@QAEGPAU_DICOMELEMENT@@PAU_BITMAPHANDLE@@IIHHIP6GHPAU_FILEINFO@@1PAEIHHPAX@Z4@Z",
+        "slot": "0x6bb3bc"
+      },
+      {
+        "hint": 379,
+        "kind": "normal",
+        "library": "Ltdic15u.dll",
+        "name": "?GetInfoDS@LDicomDS@@QAEXPAIPAG@Z",
+        "slot": "0x6bb390"
+      },
+      {
+        "hint": 381,
+        "kind": "normal",
+        "library": "Ltdic15u.dll",
+        "name": "?GetInfoImage@LDicomDS@@QAEGPAU_DICOMELEMENT@@PAU_DICOMIMAGE@@I@Z",
+        "slot": "0x6bb3d8"
+      },
+      {
+        "hint": 435,
+        "kind": "normal",
+        "library": "Ltdic15u.dll",
+        "name": "?GetNext@LDicomUID@@SAPAU_DICOMUID@@PAU2@@Z",
+        "slot": "0x6bb3d0"
+      },
+      {
+        "hint": 436,
+        "kind": "normal",
+        "library": "Ltdic15u.dll",
+        "name": "?GetNext@LDicomVR@@SAPAU_DICOMVR@@PAU2@@Z",
+        "slot": "0x6bb3c8"
+      },
+      {
+        "hint": 438,
+        "kind": "normal",
+        "library": "Ltdic15u.dll",
+        "name": "?GetNextElement@LDicomDS@@QAEPAU_DICOMELEMENT@@PAU2@HH@Z",
+        "slot": "0x6bb370"
+      },
+      {
+        "hint": 439,
+        "kind": "normal",
+        "library": "Ltdic15u.dll",
+        "name": "?GetNextKey@LDicomDS@@QAEPAU_DICOMELEMENT@@PAU2@H@Z",
+        "slot": "0x6bb360"
+      },
+      {
+        "hint": 459,
+        "kind": "normal",
+        "library": "Ltdic15u.dll",
+        "name": "?GetParentElement@LDicomDS@@QAEPAU_DICOMELEMENT@@PAU2@@Z",
+        "slot": "0x6bb324"
+      },
+      {
+        "hint": 467,
+        "kind": "normal",
+        "library": "Ltdic15u.dll",
+        "name": "?GetPreamble@LDicomDS@@QAEXPAEG@Z",
+        "slot": "0x6bb3dc"
+      },
+      {
+        "hint": 539,
+        "kind": "normal",
+        "library": "Ltdic15u.dll",
+        "name": "?GetValueKey@LDicomDS@@QAEPA_WPAU_DICOMELEMENT@@@Z",
+        "slot": "0x6bb364"
+      },
+      {
+        "hint": 551,
+        "kind": "normal",
+        "library": "Ltdic15u.dll",
+        "name": "?InitDS@LDicomDS@@QAEXIG@Z",
+        "slot": "0x6bb3b4"
+      },
+      {
+        "hint": 557,
+        "kind": "normal",
+        "library": "Ltdic15u.dll",
+        "name": "?Insert@LDicomTag@@SAPAU_DICOMTAG@@IIPA_WGIII@Z",
+        "slot": "0x6bb3e4"
+      },
+      {
+        "hint": 565,
+        "kind": "normal",
+        "library": "Ltdic15u.dll",
+        "name": "?InsertDicomFile@LDicomDir@@QAEGPA_W@Z",
+        "slot": "0x6bb348"
+      },
+      {
+        "hint": 566,
+        "kind": "normal",
+        "library": "Ltdic15u.dll",
+        "name": "?InsertElement@LDicomDS@@QAEPAU_DICOMELEMENT@@PAU2@HIGHI@Z",
+        "slot": "0x6bb340"
+      },
+      {
+        "hint": 611,
+        "kind": "normal",
+        "library": "Ltdic15u.dll",
+        "name": "?LoadDS@LDicomDS@@QAEGPA_WG@Z",
+        "slot": "0x6bb328"
+      },
+      {
+        "hint": 612,
+        "kind": "normal",
+        "library": "Ltdic15u.dll",
+        "name": "?LoadDS@LDicomDir@@QAEGPA_WG@Z",
+        "slot": "0x6bb354"
+      },
+      {
+        "hint": 725,
+        "kind": "normal",
+        "library": "Ltdic15u.dll",
+        "name": "?ResetDS@LDicomDS@@QAEXXZ",
+        "slot": "0x6bb318"
+      },
+      {
+        "hint": 726,
+        "kind": "normal",
+        "library": "Ltdic15u.dll",
+        "name": "?ResetDicomDir@LDicomDir@@QAEGPB_W@Z",
+        "slot": "0x6bb34c"
+      },
+      {
+        "hint": 733,
+        "kind": "normal",
+        "library": "Ltdic15u.dll",
+        "name": "?SaveDS@LDicomDS@@QAEGPA_WG@Z",
+        "slot": "0x6bb32c"
+      },
+      {
+        "hint": 734,
+        "kind": "normal",
+        "library": "Ltdic15u.dll",
+        "name": "?SaveDicomDir@LDicomDir@@QAEGG@Z",
+        "slot": "0x6bb344"
+      },
+      {
+        "hint": 789,
+        "kind": "normal",
+        "library": "Ltdic15u.dll",
+        "name": "?SetBinaryValue@LDicomDS@@QAEHPAU_DICOMELEMENT@@PAXI@Z",
+        "slot": "0x6bb398"
+      },
+      {
+        "hint": 812,
+        "kind": "normal",
+        "library": "Ltdic15u.dll",
+        "name": "?SetConvertValue@LDicomDS@@QAEHPAU_DICOMELEMENT@@PA_WI@Z",
+        "slot": "0x6bb330"
+      },
+      {
+        "hint": 817,
+        "kind": "normal",
+        "library": "Ltdic15u.dll",
+        "name": "?SetDateValue@LDicomDS@@QAEHPAU_DICOMELEMENT@@PAU_VALUEDATE@@I@Z",
+        "slot": "0x6bb338"
+      },
+      {
+        "hint": 824,
+        "kind": "normal",
+        "library": "Ltdic15u.dll",
+        "name": "?SetDoubleValue@LDicomDS@@QAEHPAU_DICOMELEMENT@@PANI@Z",
+        "slot": "0x6bb3b0"
+      },
+      {
+        "hint": 835,
+        "kind": "normal",
+        "library": "Ltdic15u.dll",
+        "name": "?SetImage@LDicomDS@@QAEGPAU_DICOMELEMENT@@PAU_BITMAPHANDLE@@HHHHIP6GH1PAEIIPAX@Z3@Z",
+        "slot": "0x6bb3ac"
+      },
+      {
+        "hint": 853,
+        "kind": "normal",
+        "library": "Ltdic15u.dll",
+        "name": "?SetLongValue@LDicomDS@@QAEHPAU_DICOMELEMENT@@PAHI@Z",
+        "slot": "0x6bb3a8"
+      },
+      {
+        "hint": 865,
+        "kind": "normal",
+        "library": "Ltdic15u.dll",
+        "name": "?SetName@LDicomTag@@SAHPAU_DICOMTAG@@PA_W@Z",
+        "slot": "0x6bb3e8"
+      },
+      {
+        "hint": 891,
+        "kind": "normal",
+        "library": "Ltdic15u.dll",
+        "name": "?SetShortValue@LDicomDS@@QAEHPAU_DICOMELEMENT@@PAFI@Z",
+        "slot": "0x6bb3a4"
+      },
+      {
+        "hint": 893,
+        "kind": "normal",
+        "library": "Ltdic15u.dll",
+        "name": "?SetStringValue@LDicomDS@@QAEHPAU_DICOMELEMENT@@PA_WII@Z",
+        "slot": "0x6bb33c"
+      },
+      {
+        "hint": 900,
+        "kind": "normal",
+        "library": "Ltdic15u.dll",
+        "name": "?SetTimeValue@LDicomDS@@QAEHPAU_DICOMELEMENT@@PAU_VALUETIME@@I@Z",
+        "slot": "0x6bb334"
+      },
+      {
+        "hint": 916,
+        "kind": "normal",
+        "library": "Ltdic15u.dll",
+        "name": "?ShutDown@LDicomNet@@SAXXZ",
+        "slot": "0x6bb3c4"
+      },
+      {
+        "hint": 918,
+        "kind": "normal",
+        "library": "Ltdic15u.dll",
+        "name": "?StartUp@LDicomNet@@SAHXZ",
+        "slot": "0x6bb3c0"
+      }
+    ],
+    "libraries": [
+      {
+        "by_ordinal_only": 0,
+        "imports": 5,
+        "kinds": [
+          "normal"
+        ],
+        "name": "ADVAPI32.dll"
+      },
+      {
+        "by_ordinal_only": 0,
+        "imports": 1,
+        "kinds": [
+          "normal"
+        ],
+        "name": "COMCTL32.dll"
+      },
+      {
+        "by_ordinal_only": 0,
+        "imports": 2,
+        "kinds": [
+          "normal"
+        ],
+        "name": "COMDLG32.dll"
+      },
+      {
+        "by_ordinal_only": 0,
+        "imports": 60,
+        "kinds": [
+          "normal"
+        ],
+        "name": "GDI32.dll"
+      },
+      {
+        "by_ordinal_only": 0,
+        "imports": 1,
+        "kinds": [
+          "normal"
+        ],
+        "name": "IPHLPAPI.DLL"
+      },
+      {
+        "by_ordinal_only": 0,
+        "imports": 3,
+        "kinds": [
+          "normal"
+        ],
+        "name": "IdleTrac.dll"
+      },
+      {
+        "by_ordinal_only": 0,
+        "imports": 117,
+        "kinds": [
+          "normal"
+        ],
+        "name": "KERNEL32.dll"
+      },
+      {
+        "by_ordinal_only": 0,
+        "imports": 56,
+        "kinds": [
+          "normal"
+        ],
+        "name": "Ltdic15u.dll"
+      },
+      {
+        "by_ordinal_only": 0,
+        "imports": 450,
+        "kinds": [
+          "normal"
+        ],
+        "name": "Ltwvc15u.dll"
+      },
+      {
+        "by_ordinal_only": 0,
+        "imports": 55,
+        "kinds": [
+          "normal"
+        ],
+        "name": "MSVCP90.dll"
+      },
+      {
+        "by_ordinal_only": 0,
+        "imports": 86,
+        "kinds": [
+          "normal"
+        ],
+        "name": "MSVCR90.dll"
+      },
+      {
+        "by_ordinal_only": 6,
+        "imports": 6,
+        "kinds": [
+          "normal"
+        ],
+        "name": "OLEAUT32.dll"
+      },
+      {
+        "by_ordinal_only": 0,
+        "imports": 5,
+        "kinds": [
+          "normal"
+        ],
+        "name": "PPBIU.dll"
+      },
+      {
+        "by_ordinal_only": 0,
+        "imports": 3,
+        "kinds": [
+          "normal"
+        ],
+        "name": "PPCFU.dll"
+      },
+      {
+        "by_ordinal_only": 0,
+        "imports": 99,
+        "kinds": [
+          "normal"
+        ],
+        "name": "PPCoreU.dll"
+      },
+      {
+        "by_ordinal_only": 0,
+        "imports": 56,
+        "kinds": [
+          "normal"
+        ],
+        "name": "PPDCMU.dll"
+      },
+      {
+        "by_ordinal_only": 0,
+        "imports": 17,
+        "kinds": [
+          "normal"
+        ],
+        "name": "PPDEMOU.dll"
+      },
+      {
+        "by_ordinal_only": 0,
+        "imports": 14,
+        "kinds": [
+          "normal"
+        ],
+        "name": "PPDbSvrCfgU.dll"
+      },
+      {
+        "by_ordinal_only": 0,
+        "imports": 1,
+        "kinds": [
+          "normal"
+        ],
+        "name": "PPFMXTemplateDataU.dll"
+      },
+      {
+        "by_ordinal_only": 0,
+        "imports": 9,
+        "kinds": [
+          "normal"
+        ],
+        "name": "PPIPFU.dll"
+      },
+      {
+        "by_ordinal_only": 0,
+        "imports": 4,
+        "kinds": [
+          "normal"
+        ],
+        "name": "PPLMClient3U.dll"
+      },
+      {
+        "by_ordinal_only": 0,
+        "imports": 1,
+        "kinds": [
+          "normal"
+        ],
+        "name": "PPOPTBKUPU.dll"
+      },
+      {
+        "by_ordinal_only": 0,
+        "imports": 35,
+        "kinds": [
+          "normal"
+        ],
+        "name": "PPPRTU.DLL"
+      },
+      {
+        "by_ordinal_only": 0,
+        "imports": 4,
+        "kinds": [
+          "normal"
+        ],
+        "name": "PPPSCUU.dll"
+      },
+      {
+        "by_ordinal_only": 0,
+        "imports": 11,
+        "kinds": [
+          "normal"
+        ],
+        "name": "PPQRSCUU.dll"
+      },
+      {
+        "by_ordinal_only": 0,
+        "imports": 14,
+        "kinds": [
+          "normal"
+        ],
+        "name": "PPSSCPU.dll"
+      },
+      {
+        "by_ordinal_only": 0,
+        "imports": 7,
+        "kinds": [
+          "normal"
+        ],
+        "name": "PPSSCUU.dll"
+      },
+      {
+        "by_ordinal_only": 0,
+        "imports": 9,
+        "kinds": [
+          "normal"
+        ],
+        "name": "PPSVIEWU.dll"
+      },
+      {
+        "by_ordinal_only": 0,
+        "imports": 3,
+        "kinds": [
+          "normal"
+        ],
+        "name": "PPStitchU.dll"
+      },
+      {
+        "by_ordinal_only": 0,
+        "imports": 29,
+        "kinds": [
+          "normal"
+        ],
+        "name": "PPTHMU.dll"
+      },
+      {
+        "by_ordinal_only": 0,
+        "imports": 1,
+        "kinds": [
+          "normal"
+        ],
+        "name": "PPVoiceAudioU.dll"
+      },
+      {
+        "by_ordinal_only": 0,
+        "imports": 1,
+        "kinds": [
+          "normal"
+        ],
+        "name": "PSAPI.DLL"
+      },
+      {
+        "by_ordinal_only": 0,
+        "imports": 8,
+        "kinds": [
+          "normal"
+        ],
+        "name": "SHELL32.dll"
+      },
+      {
+        "by_ordinal_only": 0,
+        "imports": 434,
+        "kinds": [
+          "normal"
+        ],
+        "name": "ToolkitPro1631vc90U.dll"
+      },
+      {
+        "by_ordinal_only": 0,
+        "imports": 132,
+        "kinds": [
+          "normal"
+        ],
+        "name": "USER32.dll"
+      },
+      {
+        "by_ordinal_only": 0,
+        "imports": 3,
+        "kinds": [
+          "normal"
+        ],
+        "name": "VERSION.dll"
+      },
+      {
+        "by_ordinal_only": 0,
+        "imports": 1,
+        "kinds": [
+          "normal"
+        ],
+        "name": "WININET.dll"
+      },
+      {
+        "by_ordinal_only": 0,
+        "imports": 2,
+        "kinds": [
+          "normal"
+        ],
+        "name": "WINMM.dll"
+      },
+      {
+        "by_ordinal_only": 4,
+        "imports": 4,
+        "kinds": [
+          "normal"
+        ],
+        "name": "WS2_32.dll"
+      },
+      {
+        "by_ordinal_only": 0,
+        "imports": 1,
+        "kinds": [
+          "normal"
+        ],
+        "name": "dbghelp.dll"
+      },
+      {
+        "by_ordinal_only": 0,
+        "imports": 1,
+        "kinds": [
+          "normal"
+        ],
+        "name": "imagehlp.dll"
+      },
+      {
+        "by_ordinal_only": 1046,
+        "imports": 1046,
+        "kinds": [
+          "normal"
+        ],
+        "name": "mfc90u.dll"
+      },
+      {
+        "by_ordinal_only": 0,
+        "imports": 1,
+        "kinds": [
+          "normal"
+        ],
+        "name": "ole32.dll"
+      },
+      {
+        "by_ordinal_only": 0,
+        "imports": 25,
+        "kinds": [
+          "normal"
+        ],
+        "name": "sqlapiu.dll"
+      }
+    ],
+    "matching": 56,
+    "path": "C:\\PACSPLUS\\PPW 5.1\\PacsPlusDV.exe",
+    "total": 2823
+  },
+  "summary": "2823 imported function(s) from 44 libraries.",
+  "confidence": "observed",
+  "authority": "original-files",
+  "environment": {
+    "clean_room": false,
+    "engine": "builtin",
+    "engine_version": "0.6.1",
+    "host": "windows-x86_64"
+  },
+  "limitations": [],
+  "coverage": {
+    "status": "complete",
+    "examined": 56,
+    "total": 56
+  },
+  "locations": [
+    {
+      "kind": "path",
+      "value": "C:\\PACSPLUS\\PPW 5.1\\PacsPlusDV.exe"
+    }
+  ],
+  "links": [],
+  "carries_target_content": true
+}

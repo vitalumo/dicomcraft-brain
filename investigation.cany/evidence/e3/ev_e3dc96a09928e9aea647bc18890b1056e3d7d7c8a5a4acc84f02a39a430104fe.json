@@ -1,0 +1,42 @@
+{
+  "id": "ev_e3dc96a09928e9aea647bc18890b1056e3d7d7c8a5a4acc84f02a39a430104fe",
+  "subject": {
+    "kind": "pe",
+    "sha256": "06b0963f378b21bc4ad3ace06657f65b42d7105f7557dc2d2b935b0ca01840cb",
+    "name": "PacsPlusDV.exe"
+  },
+  "operation": "native_name_xrefs_list",
+  "params": {
+    "name": "?GetImage@LDicomDS@@QAEGPAU_DICOMELEMENT@@PAU_BITMAPHANDLE@@IIHHIP6GHPAU_FILEINFO@@1PAEIHHPAX@Z4@Z"
+  },
+  "result": {
+    "address": "0x6bb3bc",
+    "also_via": [],
+    "found": true,
+    "name": "?GetImage@LDicomDS@@QAEGPAU_DICOMELEMENT@@PAU_BITMAPHANDLE@@IIHHIP6GHPAU_FILEINFO@@1PAEIHHPAX@Z4@Z",
+    "references": []
+  },
+  "summary": "?GetImage@LDicomDS@@QAEGPAU_DICOMELEMENT@@PAU_BITMAPHANDLE@@IIHHIP6GHPAU_FILEINFO@@1PAEIHHPAX@Z4@Z (0x6bb3bc) is referenced from 0 places.",
+  "confidence": "derived",
+  "authority": "original-files",
+  "environment": {
+    "clean_room": false,
+    "engine": "builtin",
+    "engine_version": "0.6.1",
+    "host": "windows-x86_64"
+  },
+  "limitations": [],
+  "coverage": {
+    "status": "complete",
+    "examined": 1,
+    "total": 1
+  },
+  "locations": [
+    {
+      "kind": "address",
+      "value": "0x6bb3bc",
+      "label": "?GetImage@LDicomDS@@QAEGPAU_DICOMELEMENT@@PAU_BITMAPHANDLE@@IIHHIP6GHPAU_FILEINFO@@1PAEIHHPAX@Z4@Z"
+    }
+  ],
+  "links": []
+}
