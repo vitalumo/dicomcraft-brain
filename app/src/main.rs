@@ -37,6 +37,7 @@ fn main() {
     let mut active = 0usize;
     let mut pick: Vec<String> = Vec::new();
     let mut test_roi = false;
+    let mut test_bone = false;
     let mut r2_mask = false;
     let mut i = 0;
     while i < args.len() {
@@ -56,6 +57,7 @@ fn main() {
                 i += 1;
             }
             "--test-roi" => test_roi = true,
+            "--test-bone" => test_bone = true,
             "--r2-mask" => r2_mask = true,
             "--active" => {
                 active = args.get(i + 1).and_then(|v| v.parse().ok()).unwrap_or(0usize).min(3);
@@ -105,6 +107,7 @@ fn main() {
             let mut app = app::ViewerApp::new(cc, open, screenshot, layout, active);
             app.pick = pick;
             app.test_roi = test_roi;
+            app.test_bone = test_bone;
             if r2_mask {
                 app.r2_mask_on = true;
             }

@@ -144,3 +144,35 @@ does not exist here; a panic anywhere is caught per file and logged to
 
 JPEG Lossless SV1 (1.2.840.10008.1.2.4.70) 169, JPEG Baseline (…4.50) 21, Explicit VR LE 1.
 All 191 decode in this viewer (`--scan "C:\PACSPLUS\PPW 5.1\Image"`).
+
+## Partial erase, ROI classification and the Bone ROI panel (round 10)
+
+* **부분 지우기 (X)**, right of 지우기 in the tool bar (also in the analysis and Bone ROI panels):
+  a round brush (radius in mm, default 3 mm, converted with the pixel spacing) removes the pixels
+  under it from every area ROI of the image (or only the selected one). The first cut turns a
+  rectangle / ellipse / freehand ROI into a pixel ROI (`Shape::Mask`, may have holes or several
+  pieces); one that loses all pixels is deleted. One undo step per stroke (Ctrl+Z).
+* **Classification** of each area ROI (`RoiTag`): role (일반 / 척추뼈 / 근육 / 레벨 박스), level
+  (T12, L1–L5, S1), side (Rt / Lt / Mid), Anterior / Posterior. Anything not set by hand is automatic:
+  * level: the sagittal **level box** the axial plane passes through (plane cuts the box's corners
+    in patient space; nearest box centre wins). A level set by hand on the slice's vertebra ROI
+    counts for the whole slice.
+  * side and A/P: ROI centre of mass vs the vertebra ROI's, in DICOM patient axes (+x = patient
+    left, +y = posterior); within 5 mm left-right = Mid. The vertebra ROI is taken from the same
+    image, else the nearest parallel plane within 15 mm (any series, same frame of reference).
+  Shown on the image (vertebra / muscle ROIs: class + mean only), in the analysis panel's summary
+  table and ROI graphs, and as CSV columns role, level, side, ap.
+* **Bone ROI panel** (tool bar "Bone ROI", far right of the analysis panel):
+  1. draw 척추뼈 / 근육 ROIs freehand on axial slices (several per slice are merged per role);
+  2. draw level boxes on a sagittal image (□ box or freehand), next level auto-increments;
+  3. zones around the vertebra by exact Euclidean distance in mm (`quant::distance_mm`,
+     Felzenszwalb–Huttenlocher): near 0–10 mm and far 10–20 mm (both adjustable), split anterior /
+     posterior by the line through the vertebra's centre of mass along the patient's left-right
+     axis; limited to the muscle ROIs when there are any. Outlines and A/P line drawn on the image;
+  4. PDFF and R2* of each zone (from the image itself or the IDEAL IQ image of the same plane,
+     ≤ 2 mm), with the R2* hiding applied to PDFF when on: bar graphs for the current slice and per
+     level (pixels of all slices of a level pooled), a per-slice table (click to jump), copy / CSV.
+  Sagittal-plane ROI zones are not implemented (axial only, as requested).
+* Checked on 00433774 (GE 1.5 T): `--test-bone` places a vertebra, muscles, an erased muscle and a
+  level box; FatFrac AXL / R2* AXL / Water and AXL T2 (1024²) + SAG T2 all gave L4 classification,
+  zone values from the IDEAL IQ partners, and 503 PDFF pixels removed with R2* hiding on.

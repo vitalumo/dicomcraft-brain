@@ -64,6 +64,203 @@ pub enum Shape {
     Point(Pos2),
     /// closed freehand outline
     Poly(Vec<Pos2>),
+    /// pixel ROI (an ROI after part of it was erased; may have holes or several pieces)
+    Mask(Mask),
+}
+
+/// A pixel-set ROI in image pixel coordinates: pixel (i, j) of the box covers
+/// (x0 + i, y0 + j) .. +1, shifted by `off` (moving the ROI).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Mask {
+    pub x0: i32,
+    pub y0: i32,
+    pub w: u32,
+    pub h: u32,
+    pub bits: Vec<bool>,
+    pub off: Vec2,
+}
+
+impl Mask {
+    /// From pixel centres (as `quant::raster` gives them).
+    pub fn from_points(pts: &[Pos2]) -> Mask {
+        if pts.is_empty() {
+            return Mask { x0: 0, y0: 0, w: 0, h: 0, bits: vec![], off: Vec2::ZERO };
+        }
+        let (mut x0, mut y0, mut x1, mut y1) = (i32::MAX, i32::MAX, i32::MIN, i32::MIN);
+        for p in pts {
+            let (x, y) = (p.x.floor() as i32, p.y.floor() as i32);
+            x0 = x0.min(x);
+            y0 = y0.min(y);
+            x1 = x1.max(x);
+            y1 = y1.max(y);
+        }
+        let (w, h) = ((x1 - x0 + 1) as u32, (y1 - y0 + 1) as u32);
+        let mut bits = vec![false; (w * h) as usize];
+        for p in pts {
+            let (x, y) = (p.x.floor() as i32 - x0, p.y.floor() as i32 - y0);
+            bits[(y as u32 * w + x as u32) as usize] = true;
+        }
+        Mask { x0, y0, w, h, bits, off: Vec2::ZERO }
+    }
+    pub fn count(&self) -> usize {
+        self.bits.iter().filter(|b| **b).count()
+    }
+    pub fn is_empty(&self) -> bool {
+        !self.bits.iter().any(|b| *b)
+    }
+    fn get(&self, i: i32, j: i32) -> bool {
+        i >= 0 && j >= 0 && (i as u32) < self.w && (j as u32) < self.h && self.bits[(j as u32 * self.w + i as u32) as usize]
+    }
+    /// Local cell of an image point.
+    fn cell(&self, p: Pos2) -> (i32, i32) {
+        ((p.x - self.off.x).floor() as i32 - self.x0, (p.y - self.off.y).floor() as i32 - self.y0)
+    }
+    pub fn contains(&self, p: Pos2) -> bool {
+        let (i, j) = self.cell(p);
+        self.get(i, j)
+    }
+    /// Pixel centres of the set pixels (image coordinates).
+    pub fn points(&self) -> Vec<Pos2> {
+        let mut out = Vec::with_capacity(self.count());
+        for j in 0..self.h as i32 {
+            for i in 0..self.w as i32 {
+                if self.get(i, j) {
+                    out.push(Pos2::new((self.x0 + i) as f32 + 0.5 + self.off.x, (self.y0 + j) as f32 + 0.5 + self.off.y));
+                }
+            }
+        }
+        out
+    }
+    /// Bounding box (min, max) in image coordinates.
+    pub fn bbox(&self) -> (Pos2, Pos2) {
+        let a = Pos2::new(self.x0 as f32, self.y0 as f32) + self.off;
+        (a, a + Vec2::new(self.w as f32, self.h as f32))
+    }
+    /// Clear the pixels whose centres lie in the ellipse (centre `c`, radii `rx`, `ry` in pixels).
+    pub fn erase_ellipse(&mut self, c: Pos2, rx: f32, ry: f32) -> bool {
+        let (rx, ry) = (rx.max(0.5), ry.max(0.5));
+        let mut changed = false;
+        let (ci, cj) = self.cell(c);
+        let (ri, rj) = (rx.ceil() as i32 + 1, ry.ceil() as i32 + 1);
+        for j in (cj - rj).max(0)..(cj + rj + 1).min(self.h as i32) {
+            for i in (ci - ri).max(0)..(ci + ri + 1).min(self.w as i32) {
+                let px = (self.x0 + i) as f32 + 0.5 + self.off.x;
+                let py = (self.y0 + j) as f32 + 0.5 + self.off.y;
+                let v = ((px - c.x) / rx).powi(2) + ((py - c.y) / ry).powi(2);
+                let k = (j as u32 * self.w + i as u32) as usize;
+                if v <= 1.0 && self.bits[k] {
+                    self.bits[k] = false;
+                    changed = true;
+                }
+            }
+        }
+        changed
+    }
+    /// Outline: one segment per pixel edge between a set and an unset pixel.
+    pub fn edges(&self) -> Vec<[Pos2; 2]> {
+        let mut out = Vec::new();
+        let o = Vec2::new(self.x0 as f32, self.y0 as f32) + self.off;
+        for j in 0..self.h as i32 {
+            for i in 0..self.w as i32 {
+                if !self.get(i, j) {
+                    continue;
+                }
+                let (x, y) = (i as f32, j as f32);
+                let p = |a: f32, b: f32| Pos2::new(a, b) + o;
+                if !self.get(i, j - 1) {
+                    out.push([p(x, y), p(x + 1.0, y)]);
+                }
+                if !self.get(i, j + 1) {
+                    out.push([p(x, y + 1.0), p(x + 1.0, y + 1.0)]);
+                }
+                if !self.get(i - 1, j) {
+                    out.push([p(x, y), p(x, y + 1.0)]);
+                }
+                if !self.get(i + 1, j) {
+                    out.push([p(x + 1.0, y), p(x + 1.0, y + 1.0)]);
+                }
+            }
+        }
+        out
+    }
+}
+
+/// Spine levels an ROI can be assigned to (index stored in `RoiTag::level`).
+pub const LEVELS: [&str; 7] = ["T12", "L1", "L2", "L3", "L4", "L5", "S1"];
+
+/// What an area ROI stands for (Bone ROI panel).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Hash)]
+pub enum Role {
+    #[default]
+    General,
+    /// vertebral body (bone) outline on an axial slice
+    Vertebra,
+    /// muscle (paraspinal muscle mass) on an axial slice
+    Muscle,
+    /// box drawn on a sagittal image marking one vertebral level
+    Level,
+}
+
+impl Role {
+    pub fn name(self) -> &'static str {
+        match self {
+            Role::General => "일반 ROI",
+            Role::Vertebra => "척추뼈",
+            Role::Muscle => "근육",
+            Role::Level => "레벨 박스",
+        }
+    }
+    pub fn color(self) -> Color32 {
+        match self {
+            Role::General => COLOR,
+            Role::Vertebra => Color32::from_rgb(255, 140, 70),
+            Role::Muscle => Color32::from_rgb(110, 230, 120),
+            Role::Level => Color32::from_rgb(215, 130, 255),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Side {
+    Rt,
+    Lt,
+    /// on the midline (e.g. the vertebra itself)
+    Mid,
+}
+
+impl Side {
+    pub fn name(self) -> &'static str {
+        match self {
+            Side::Rt => "Rt",
+            Side::Lt => "Lt",
+            Side::Mid => "Mid",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Ap {
+    Anterior,
+    Posterior,
+}
+
+impl Ap {
+    pub fn name(self) -> &'static str {
+        match self {
+            Ap::Anterior => "Anterior",
+            Ap::Posterior => "Posterior",
+        }
+    }
+}
+
+/// Classification of an ROI. `None` = automatic (worked out from the vertebra ROI's centre of
+/// mass and the sagittal level boxes); `Some` = set by hand.
+#[derive(Clone, Copy, Debug, PartialEq, Default)]
+pub struct RoiTag {
+    pub role: Role,
+    pub level: Option<u8>,
+    pub side: Option<Side>,
+    pub ap: Option<Ap>,
 }
 
 impl Shape {
@@ -73,6 +270,7 @@ impl Shape {
             Shape::Angle(a, b, c) => vec![*a, *b, *c],
             Shape::Text(a, _) | Shape::Point(a) => vec![*a],
             Shape::Poly(v) => v.first().copied().into_iter().collect(),
+            Shape::Mask(m) => vec![m.bbox().0],
         }
     }
     fn translate(&mut self, d: Vec2) {
@@ -92,6 +290,7 @@ impl Shape {
                     *q += d;
                 }
             }
+            Shape::Mask(m) => m.off += d,
         }
     }
 }
@@ -100,6 +299,7 @@ impl Shape {
 pub struct Ann {
     pub id: u64,
     pub shape: Shape,
+    pub tag: RoiTag,
 }
 
 pub type AKey = (ImgKey, u32);
@@ -112,6 +312,8 @@ pub struct Store {
     next: u64,
     /// show lengths in cm instead of mm
     pub cm: bool,
+    /// bumped on every change (for caches of values computed from the ROIs)
+    pub rev: u64,
 }
 
 impl Store {
@@ -132,6 +334,7 @@ impl Store {
     }
 
     fn snapshot(&mut self, k: &AKey) {
+        self.rev += 1;
         let cur = self.map.get(k).cloned().unwrap_or_default();
         self.undo.push((k.clone(), cur));
         if self.undo.len() > 200 {
@@ -140,12 +343,86 @@ impl Store {
     }
 
     pub fn add(&mut self, k: AKey, shape: Shape) -> u64 {
+        self.add_tagged(k, shape, RoiTag::default())
+    }
+
+    pub fn add_tagged(&mut self, k: AKey, shape: Shape, tag: RoiTag) -> u64 {
         self.snapshot(&k);
         self.next += 1;
         let id = self.next;
-        self.map.entry(k.clone()).or_default().push(Ann { id, shape });
+        self.map.entry(k.clone()).or_default().push(Ann { id, shape, tag });
         self.selected = Some((k, id));
         id
+    }
+
+    pub fn get(&self, k: &AKey, id: u64) -> Option<&Ann> {
+        self.list(k).iter().find(|a| a.id == id)
+    }
+
+    /// Every annotation of every image.
+    pub fn iter(&self) -> impl Iterator<Item = (&AKey, &Ann)> {
+        self.map.iter().flat_map(|(k, v)| v.iter().map(move |a| (k, a)))
+    }
+
+    pub fn set_tag(&mut self, k: &AKey, id: u64, tag: RoiTag) {
+        if self.get(k, id).map(|a| a.tag == tag).unwrap_or(true) {
+            return;
+        }
+        self.snapshot(k);
+        if let Some(a) = self.map.get_mut(k).and_then(|v| v.iter_mut().find(|a| a.id == id)) {
+            a.tag = tag;
+        }
+    }
+
+    pub fn delete(&mut self, k: &AKey, id: u64) {
+        self.snapshot(k);
+        if let Some(v) = self.map.get_mut(k) {
+            v.retain(|a| a.id != id);
+        }
+        if matches!(&self.selected, Some((sk, sid)) if sk == k && *sid == id) {
+            self.selected = None;
+        }
+    }
+
+    /// Undo point before an erase stroke.
+    pub fn begin_edit(&mut self, k: &AKey) {
+        self.snapshot(k);
+    }
+
+    /// Partial erase: remove the pixels under an elliptic brush (centre `c`, radii in pixels)
+    /// from the area ROIs of image `k` (only ROI `only` when given). An ROI is turned into a
+    /// pixel mask the first time it is cut; one that loses all pixels is deleted.
+    pub fn erase(&mut self, k: &AKey, c: Pos2, rx: f32, ry: f32, dims: (u32, u32), only: Option<u64>) -> bool {
+        self.rev += 1;
+        let Some(v) = self.map.get_mut(k) else { return false };
+        let mut changed = false;
+        for a in v.iter_mut() {
+            if only.map(|id| id != a.id).unwrap_or(false) {
+                continue;
+            }
+            let Some((b0, b1)) = area_bbox(&a.shape) else { continue };
+            if c.x + rx < b0.x || c.x - rx > b1.x || c.y + ry < b0.y || c.y - ry > b1.y {
+                continue;
+            }
+            let mut m = match &a.shape {
+                Shape::Mask(m) => m.clone(),
+                s => Mask::from_points(&roi_points(s, dims)),
+            };
+            if m.erase_ellipse(c, rx, ry) {
+                a.shape = Shape::Mask(m);
+                changed = true;
+            }
+        }
+        let before = v.len();
+        v.retain(|a| !matches!(&a.shape, Shape::Mask(m) if m.is_empty()));
+        if v.len() != before {
+            if let Some((sk, sid)) = self.selected.clone() {
+                if &sk == k && !self.list(k).iter().any(|a| a.id == sid) {
+                    self.selected = None;
+                }
+            }
+        }
+        changed
     }
 
     pub fn delete_selected(&mut self) -> bool {
@@ -180,6 +457,7 @@ impl Store {
 
     pub fn undo(&mut self) -> bool {
         let Some((k, prev)) = self.undo.pop() else { return false };
+        self.rev += 1;
         if prev.is_empty() {
             self.map.remove(&k);
         } else {
@@ -211,6 +489,7 @@ impl Store {
         let Some((k, id)) = self.selected.clone() else { return };
         if let Some(a) = self.map.get_mut(&k).and_then(|v| v.iter_mut().find(|a| a.id == id)) {
             a.shape.translate(d);
+            self.rev += 1;
         }
     }
 
@@ -219,6 +498,7 @@ impl Store {
     pub fn duplicate_selected(&mut self, keys: &[AKey]) -> usize {
         let Some((k, id)) = self.selected.clone() else { return 0 };
         let Some(shape) = self.list(&k).iter().find(|a| a.id == id).map(|a| a.shape.clone()) else { return 0 };
+        self.rev += 1;
         let mut n = 0;
         for other in keys {
             if *other == k {
@@ -226,7 +506,8 @@ impl Store {
             }
             self.next += 1;
             let nid = self.next;
-            self.map.entry(other.clone()).or_default().push(Ann { id: nid, shape: shape.clone() });
+            let tag = self.get(&k, id).map(|a| a.tag).unwrap_or_default();
+            self.map.entry(other.clone()).or_default().push(Ann { id: nid, shape: shape.clone(), tag });
             n += 1;
         }
         n
@@ -277,6 +558,25 @@ fn distance(s: &Shape, p: Pos2, tol: f32) -> f32 {
             }
         }
         Shape::Point(a) => (p - *a).length(),
+        Shape::Mask(m) => {
+            if m.contains(p) {
+                return 0.0;
+            }
+            let (b0, b1) = m.bbox();
+            if p.x < b0.x - tol || p.y < b0.y - tol || p.x > b1.x + tol || p.y > b1.y + tol {
+                return f32::MAX;
+            }
+            let r = tol.ceil() as i32;
+            let mut best = f32::MAX;
+            for dy in -r..=r {
+                for dx in -r..=r {
+                    if m.contains(p + Vec2::new(dx as f32, dy as f32)) {
+                        best = best.min(Vec2::new(dx as f32, dy as f32).length());
+                    }
+                }
+            }
+            best
+        }
         Shape::Poly(v) => {
             if v.len() >= 3 && crate::quant::inside(v, p) {
                 0.0
@@ -353,6 +653,42 @@ pub fn polygon_of(shape: &Shape) -> Option<Vec<Pos2>> {
     }
 }
 
+/// Bounding box of an area ROI (rect, ellipse, freehand, mask).
+pub fn area_bbox(shape: &Shape) -> Option<(Pos2, Pos2)> {
+    if let Shape::Mask(m) = shape {
+        return Some(m.bbox());
+    }
+    let poly = polygon_of(shape)?;
+    let mut a = Pos2::new(f32::MAX, f32::MAX);
+    let mut b = Pos2::new(f32::MIN, f32::MIN);
+    for p in poly {
+        a = a.min(p);
+        b = b.max(p);
+    }
+    Some((a, b))
+}
+
+/// Is this an area ROI (one with pixel values inside)?
+pub fn is_area(shape: &Shape) -> bool {
+    matches!(shape, Shape::Rect(..) | Shape::Ellipse(..) | Shape::Poly(..) | Shape::Mask(..))
+}
+
+/// Centres of the pixels (of a w x h grid) inside an area ROI.
+pub fn roi_points(shape: &Shape, (w, h): (u32, u32)) -> Vec<Pos2> {
+    match shape {
+        Shape::Mask(m) => m.points().into_iter().filter(|p| p.x >= 0.0 && p.y >= 0.0 && p.x < w as f32 && p.y < h as f32).collect(),
+        s => polygon_of(s).map(|poly| crate::quant::raster(&poly, (w, h))).unwrap_or_default(),
+    }
+}
+
+/// Area of an area ROI in pixels (polygon area, or pixel count for a mask).
+pub fn roi_area_px(shape: &Shape) -> f64 {
+    match shape {
+        Shape::Mask(m) => m.count() as f64,
+        s => polygon_of(s).map(|p| polygon_area(&p)).unwrap_or(0.0),
+    }
+}
+
 /// Area of a polygon in pixels (shoelace formula).
 pub fn polygon_area(poly: &[Pos2]) -> f64 {
     let n = poly.len();
@@ -387,13 +723,23 @@ pub fn measure(shape: &Shape, frame: &Frame, spacing: Option<(f64, f64)>, cm: bo
             let cos = ((v1.0 * v2.0 + v1.1 * v2.1) / l).clamp(-1.0, 1.0);
             vec![format!("{:.1}°", cos.acos().to_degrees())]
         }
-        Shape::Rect(..) | Shape::Ellipse(..) | Shape::Poly(..) => {
-            let Some(poly) = polygon_of(shape) else { return vec![] };
-            let vals = crate::quant::sample_polygon(frame, &poly, (frame.width, frame.height), &|p| p);
+        Shape::Rect(..) | Shape::Ellipse(..) | Shape::Poly(..) | Shape::Mask(..) => {
+            let pts = roi_points(shape, (frame.width, frame.height));
+            let w = frame.width as usize;
+            let vals: Vec<f64> = match &frame.pixels {
+                Pixels::Mono(v) => pts.iter().map(|p| v[p.y as usize * w + p.x as usize] as f64).filter(|x| x.is_finite()).collect(),
+                Pixels::Rgb(c) => pts
+                    .iter()
+                    .map(|p| {
+                        let i = p.y as usize * w + p.x as usize;
+                        (c[i * 3] as f64 + c[i * 3 + 1] as f64 + c[i * 3 + 2] as f64) / 3.0
+                    })
+                    .collect(),
+            };
             let Some(st) = crate::quant::stats(&vals, unit.scale) else {
                 return vec!["영역 밖".into()];
             };
-            let area_px = polygon_area(&poly);
+            let area_px = roi_area_px(shape);
             let area = match spacing {
                 Some((rs, cs)) => fmt_area(area_px * rs * cs, cm),
                 None => format!("{area_px:.0} 픽셀²"),
@@ -434,7 +780,12 @@ fn shadow_text(p: &Painter, pos: Pos2, align: Align2, text: &str, size: f32, col
 
 /// Draw one annotation. `to_screen` maps image pixel coordinates to the screen.
 pub fn draw(painter: &Painter, shape: &Shape, selected: bool, labels: &[String], to_screen: &dyn Fn(Pos2) -> Pos2) {
-    let col = if selected { SELECTED } else { COLOR };
+    draw_with(painter, shape, selected, COLOR, labels, to_screen)
+}
+
+/// Draw one annotation in colour `base` (cyan while selected).
+pub fn draw_with(painter: &Painter, shape: &Shape, selected: bool, base: Color32, labels: &[String], to_screen: &dyn Fn(Pos2) -> Pos2) {
+    let col = if selected { SELECTED } else { base };
     let stroke = Stroke::new(if selected { 2.4_f32 } else { 1.8 }, col);
     let label_at: Pos2;
     match shape {
@@ -506,6 +857,14 @@ pub fn draw(painter: &Painter, shape: &Shape, selected: bool, labels: &[String],
             painter.add(egui::Shape::closed_line(pts, stroke));
             label_at = br + Vec2::new(6.0, 4.0);
         }
+        Shape::Mask(m) => {
+            for [a, b] in m.edges() {
+                painter.line_segment([to_screen(a), to_screen(b)], stroke);
+            }
+            let (b0, b1) = m.bbox();
+            let corners = [b0, Pos2::new(b1.x, b0.y), b1, Pos2::new(b0.x, b1.y)].map(to_screen);
+            label_at = corners.iter().fold(corners[0], |m, p| if p.x + p.y > m.x + m.y { *p } else { m }) + Vec2::new(6.0, 4.0);
+        }
         Shape::Point(a) => {
             let sa = to_screen(*a);
             painter.line_segment([sa - Vec2::new(6.0, 0.0), sa + Vec2::new(6.0, 0.0)], stroke);
@@ -513,7 +872,7 @@ pub fn draw(painter: &Painter, shape: &Shape, selected: bool, labels: &[String],
             label_at = sa + Vec2::new(8.0, -8.0);
         }
     }
-    let rect_like = matches!(shape, Shape::Rect(..) | Shape::Ellipse(..) | Shape::Poly(..));
+    let rect_like = is_area(shape);
     for (i, l) in labels.iter().enumerate() {
         let pos = label_at + Vec2::new(0.0, i as f32 * 16.0);
         let align = if rect_like { Align2::LEFT_TOP } else { Align2::LEFT_BOTTOM };
@@ -582,5 +941,26 @@ mod tests {
         assert!(l[0].starts_with("PDFF 평균 7.5 %"), "{l:?}");
         let a = measure(&Shape::Angle(Pos2::new(1.0, 0.0), Pos2::new(0.0, 0.0), Pos2::new(0.0, 1.0)), &f, Some((1.0, 1.0)), false, &u);
         assert_eq!(a[0], "90.0°");
+    }
+
+    #[test]
+    fn erase_part_of_roi() {
+        let mut s = Store::default();
+        let k = key(0);
+        s.add(k.clone(), Shape::Rect(Pos2::new(0.0, 0.0), Pos2::new(10.0, 10.0)));
+        assert_eq!(roi_points(&s.list(&k)[0].shape, (20, 20)).len(), 100);
+        s.begin_edit(&k);
+        assert!(s.erase(&k, Pos2::new(0.0, 5.0), 2.6, 2.6, (20, 20), None));
+        let n = roi_points(&s.list(&k)[0].shape, (20, 20)).len();
+        assert!(n < 100 && n > 80, "{n}");
+        // a hole in the middle is allowed
+        assert!(s.erase(&k, Pos2::new(5.0, 5.0), 1.0, 1.0, (20, 20), None));
+        assert!(!roi_points(&s.list(&k)[0].shape, (20, 20)).contains(&Pos2::new(5.5, 5.5)));
+        // erase everything: the ROI disappears; undo brings it back
+        s.begin_edit(&k);
+        assert!(s.erase(&k, Pos2::new(5.0, 5.0), 20.0, 20.0, (20, 20), None));
+        assert!(s.list(&k).is_empty());
+        assert!(s.undo());
+        assert_eq!(s.list(&k).len(), 1);
     }
 }

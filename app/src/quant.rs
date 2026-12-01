@@ -443,6 +443,68 @@ pub fn inside(poly: &[Pos2], p: Pos2) -> bool {
     c
 }
 
+/// Exact Euclidean distance (mm) from every pixel of a w x h grid to the nearest pixel where
+/// `mask` is true (0 inside). `sx` / `sy` = column / row spacing in mm.
+/// Felzenszwalb & Huttenlocher's separable squared-distance transform.
+pub fn distance_mm(mask: &[bool], w: usize, h: usize, sx: f64, sy: f64) -> Vec<f32> {
+    const BIG: f64 = 1e20;
+    fn dt1d(f: &[f64], s: f64, out: &mut [f64]) {
+        let n = f.len();
+        if n == 0 {
+            return;
+        }
+        let mut v = vec![0usize; n];
+        let mut z = vec![0f64; n + 1];
+        let mut k = 0usize;
+        z[0] = f64::NEG_INFINITY;
+        z[1] = f64::INFINITY;
+        for q in 1..n {
+            let xq = q as f64 * s;
+            loop {
+                let p = v[k];
+                let xp = p as f64 * s;
+                let sv = ((f[q] + xq * xq) - (f[p] + xp * xp)) / (2.0 * (xq - xp));
+                if sv <= z[k] {
+                    k -= 1;
+                } else {
+                    k += 1;
+                    v[k] = q;
+                    z[k] = sv;
+                    z[k + 1] = f64::INFINITY;
+                    break;
+                }
+            }
+        }
+        k = 0;
+        for (q, o) in out.iter_mut().enumerate() {
+            let xq = q as f64 * s;
+            while z[k + 1] < xq {
+                k += 1;
+            }
+            let xp = v[k] as f64 * s;
+            *o = (xq - xp) * (xq - xp) + f[v[k]];
+        }
+    }
+    let mut g: Vec<f64> = mask.iter().map(|m| if *m { 0.0 } else { BIG }).collect();
+    let mut col = vec![0.0; h];
+    let mut res = vec![0.0; h];
+    for x in 0..w {
+        for y in 0..h {
+            col[y] = g[y * w + x];
+        }
+        dt1d(&col, sy, &mut res);
+        for y in 0..h {
+            g[y * w + x] = res[y];
+        }
+    }
+    let mut row = vec![0.0; w];
+    for y in 0..h {
+        dt1d(&g[y * w..(y + 1) * w], sx, &mut row);
+        g[y * w..(y + 1) * w].copy_from_slice(&row);
+    }
+    g.into_iter().map(|d| if d >= BIG / 2.0 { f32::INFINITY } else { d.sqrt() as f32 }).collect()
+}
+
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Stats {
     pub n: usize,
@@ -621,5 +683,18 @@ mod tests {
         assert!(r2star_reliability(150.0, 1.5).starts_with("△"));
         assert!(r2star_reliability(250.0, 1.5).starts_with("✖"));
         assert!(r2star_reliability(150.0, 3.0).starts_with("✔"));
+    }
+
+    #[test]
+    fn distance_transform_mm() {
+        let (w, h) = (9usize, 7usize);
+        let mut m = vec![false; w * h];
+        m[3 * w + 4] = true;
+        let d = distance_mm(&m, w, h, 2.0, 1.0);
+        assert_eq!(d[3 * w + 4], 0.0);
+        assert!((d[3 * w + 7] - 6.0).abs() < 1e-5); // 3 columns x 2 mm
+        assert!((d[w + 4] - 2.0).abs() < 1e-5); // 2 rows x 1 mm
+        assert!((d[0] - (64.0f32 + 9.0).sqrt()).abs() < 1e-4);
+        assert!(distance_mm(&vec![false; 4], 2, 2, 1.0, 1.0)[0].is_infinite());
     }
 }

@@ -7,8 +7,12 @@ use egui::{
     TextureOptions, Vec2,
 };
 
-use crate::annot::{self, AKey, AnnTool, Shape, Store};
-use crate::dicom_load::{Frame, Geom, Image, Pixels};
+use std::cell::RefCell;
+use std::hash::{Hash, Hasher};
+use std::rc::Rc;
+
+use crate::annot::{self, AKey, Ann, AnnTool, Ap, Role, RoiTag, Shape, Side, Store, LEVELS};
+use crate::dicom_load::{dot, Frame, Geom, Image, Pixels};
 use crate::library::{Decoder, Entry, ImgKey, Library, ProblemKind, SeriesRef};
 use crate::quant::{self, Colormap, MapKind};
 use crate::render;
@@ -39,7 +43,71 @@ enum Tool {
     /// magnifying glass ("Magnify Glass Size" in PacsPlus.ini)
     Magnify,
     Annot(AnnTool),
+    /// partial erase of area ROIs with a round brush
+    Erase,
 }
+
+/// Where an image sits (for ROIs on images not shown in any pane, e.g. sagittal level boxes).
+#[derive(Clone)]
+struct KeyInfo {
+    geom: Option<Geom>,
+    frame_of_ref: String,
+    desc: String,
+    index: usize,
+}
+
+/// Classification actually in effect for one ROI: (value, set by hand).
+#[derive(Clone, Copy, Default)]
+struct EffTag {
+    level: Option<(u8, bool)>,
+    side: Option<(Side, bool)>,
+    ap: Option<(Ap, bool)>,
+}
+
+impl EffTag {
+    fn text(&self) -> String {
+        let mut parts: Vec<&str> = Vec::new();
+        if let Some((l, _)) = self.level {
+            parts.push(LEVELS[l as usize]);
+        }
+        if let Some((s, _)) = self.side {
+            parts.push(s.name());
+        }
+        if let Some((a, _)) = self.ap {
+            parts.push(a.name());
+        }
+        parts.join(" · ")
+    }
+}
+
+/// The vertebra a slice is referred to: centre of mass in this image's pixels and in space.
+struct VertRef {
+    com_px: Pos2,
+    com_pt: Option<[f64; 3]>,
+}
+
+/// Zones of one axial slice for the Bone ROI panel. Index: 0 vertebra, 1 whole muscle,
+/// 2 anterior near, 3 posterior near, 4 anterior far, 5 posterior far.
+const NZ: usize = 6;
+struct SliceZones {
+    idx: usize,
+    level: Option<u8>,
+    has_muscle: bool,
+    pdff: Vec<Vec<f64>>,
+    r2: Vec<Vec<f64>>,
+    dropped: Vec<usize>,
+    area_mm2: Vec<f64>,
+    note: Vec<String>,
+}
+
+const ZONE_COLORS: [Color32; NZ] = [
+    Color32::from_rgb(255, 140, 70),
+    Color32::from_rgb(110, 230, 120),
+    Color32::from_rgb(120, 190, 255),
+    Color32::from_rgb(255, 215, 90),
+    Color32::from_rgb(60, 110, 210),
+    Color32::from_rgb(190, 130, 30),
+];
 
 /// An annotation being drawn.
 struct Draft {
@@ -199,6 +267,10 @@ pub struct ViewerApp {
     pub pick: Vec<String>,
     /// command line (checks): draw an ellipse ROI in the middle of pane 1
     pub test_roi: bool,
+    /// command line (checks): vertebra + muscle ROIs on pane 1 (axial), a level box on pane 2
+    /// (sagittal), a partial erase, and the Bone ROI panel opened.
+    /// Vertebra box as fractions of the image: env DV_TEST_BONE="x0,y0,x1,y1".
+    pub test_bone: bool,
     metric_off: std::collections::HashSet<(MapKind, &'static str)>,
     cine_fps: f32,
     thumbs: HashMap<String, TextureHandle>,
@@ -209,6 +281,32 @@ pub struct ViewerApp {
     recent: Vec<String>,
     message: String,
     font_ok: bool,
+    /// Bone ROI panel (right of the analysis panel)
+    show_bone: bool,
+    /// what a newly drawn area ROI stands for
+    draw_role: Role,
+    /// level given to the next sagittal level box
+    next_level: u8,
+    /// eraser brush radius, mm
+    erase_mm: f32,
+    erase_selected_only: bool,
+    /// near band width and outer limit around the vertebra, mm
+    band_mm: f64,
+    outer_mm: f64,
+    show_bands: bool,
+    /// pane the Bone ROI panel reports on (the last axial pane selected)
+    bone_vi: usize,
+    key_info: RefCell<HashMap<AKey, KeyInfo>>,
+    /// Bone ROI results per slice and band outlines per image, with the settings they were made with
+    zone_cache: RefCell<HashMap<AKey, (u64, Rc<SliceZones>)>>,
+    band_cache: RefCell<HashMap<AKey, (u64, Rc<BandOutline>)>>,
+}
+
+/// Band outlines around a vertebra ROI (image pixel coordinates).
+struct BandOutline {
+    near: Vec<[Pos2; 2]>,
+    far: Vec<[Pos2; 2]>,
+    com: Pos2,
 }
 
 fn install_fonts(ctx: &egui::Context) -> bool {
@@ -286,6 +384,7 @@ impl ViewerApp {
             link_rois: true,
             pick: vec![],
             test_roi: false,
+            test_bone: false,
             metric_off: Default::default(),
             cine_fps: 10.0,
             thumbs: HashMap::new(),
@@ -296,6 +395,18 @@ impl ViewerApp {
             recent,
             message: String::new(),
             font_ok,
+            show_bone: false,
+            draw_role: Role::General,
+            next_level: 1,
+            erase_mm: 3.0,
+            erase_selected_only: false,
+            band_mm: 10.0,
+            outer_mm: 20.0,
+            show_bands: true,
+            bone_vi: 0,
+            key_info: RefCell::new(HashMap::new()),
+            zone_cache: RefCell::new(HashMap::new()),
+            band_cache: RefCell::new(HashMap::new()),
         };
         if screenshot_mode_off(&app) {
             if let Some(st) = cc.storage {
@@ -400,6 +511,8 @@ impl ViewerApp {
 
     /// After the library changed, keep every view pointing at the same series and image.
     fn refresh_views(&mut self) {
+        self.key_info.borrow_mut().clear();
+        self.zone_cache.borrow_mut().clear();
         for vi in 0..self.views.len() {
             let Some(uid) = self.views[vi].series_uid.clone() else { continue };
             match self.find_series(&uid) {
@@ -550,6 +663,7 @@ impl ViewerApp {
         self.dec.clear();
         self.thumbs.clear();
         self.annots = Store::default();
+        self.key_info.borrow_mut().clear();
         for v in &mut self.views {
             *v = View::default();
         }
@@ -921,7 +1035,9 @@ impl ViewerApp {
             }
             ui.separator();
             for t in [AnnTool::Line, AnnTool::Angle, AnnTool::Rect, AnnTool::Ellipse, AnnTool::Freehand, AnnTool::Arrow, AnnTool::Text, AnnTool::Point] {
-                if ui.selectable_label(self.tool == Tool::Annot(t), t.label()).on_hover_text(t.tip()).clicked() {
+                let on = self.tool == Tool::Annot(t) && self.draw_role == Role::General;
+                if ui.selectable_label(on, t.label()).on_hover_text(t.tip()).clicked() {
+                    self.draw_role = Role::General;
                     self.set_tool(Tool::Annot(t));
                 }
             }
@@ -950,6 +1066,7 @@ impl ViewerApp {
             })
             .response
             .on_hover_text("측정/주석 지우기 · 영상 위에서 오른쪽 클릭해도 됩니다");
+            self.erase_controls(ui);
             ui.separator();
             let a = self.active;
             if ui.button("자동").on_hover_text("자동 W/L (A)").clicked() {
@@ -1015,6 +1132,14 @@ impl ViewerApp {
                 .clicked()
             {
                 self.show_quant = !self.show_quant;
+            }
+            if self.analysis()
+                && ui
+                    .selectable_label(self.show_bone, RichText::new("▣ Bone ROI").color(Color32::from_rgb(255, 170, 110)))
+                    .on_hover_text("척추뼈·근육 ROI와 뼈 주변 1cm 띠(앞/뒤)의 PDFF·R2* 그래프 패널")
+                    .clicked()
+            {
+                self.show_bone = !self.show_bone;
             }
             let n_err = self.lib.problems.iter().filter(|p| p.kind == ProblemKind::Error).count();
             let label = if n_err > 0 {
@@ -1311,6 +1436,8 @@ impl ViewerApp {
                 Some(Tool::Annot(AnnTool::Text))
             } else if i.key_pressed(Key::D) {
                 Some(Tool::Annot(AnnTool::Freehand))
+            } else if i.key_pressed(Key::X) {
+                Some(Tool::Erase)
             } else {
                 None
             };
@@ -1606,7 +1733,50 @@ impl ViewerApp {
             _ => None,
         };
         let angle_pending = matches!(&self.views[vi].draft, Some(d) if d.waiting);
-        if resp.clicked_by(PointerButton::Primary) || resp.secondary_clicked() {
+        let dims = (frame.width, frame.height);
+        let erasing = self.tool == Tool::Erase;
+        let (brush_rx, brush_ry) = {
+            let (rs, cs) = img.pixel_spacing.unwrap_or((1.0, 1.0));
+            (self.erase_mm / cs.max(1e-3) as f32, self.erase_mm / rs.max(1e-3) as f32)
+        };
+        if erasing {
+            let only = if self.erase_selected_only {
+                self.annots.selected.as_ref().filter(|(k, _)| *k == akey).map(|(_, id)| *id)
+            } else {
+                None
+            };
+            let has_rois = self.annots.list(&akey).iter().any(|a| annot::is_area(&a.shape));
+            if has_rois && resp.clicked_by(PointerButton::Primary) {
+                if let Some(p) = ptr_img {
+                    self.annots.begin_edit(&akey);
+                    self.annots.erase(&akey, p, brush_rx, brush_ry, dims, only);
+                }
+            }
+            if has_rois && resp.drag_started_by(PointerButton::Primary) {
+                let origin = ui.input(|i| i.pointer.press_origin());
+                if let Some(start) = origin.and_then(|o| self.screen_to_image(vi, img_rect, o, frame.width, frame.height)) {
+                    self.annots.begin_edit(&akey);
+                    self.annots.erase(&akey, start, brush_rx, brush_ry, dims, only);
+                    self.views[vi].last_drag_img = Some(start);
+                }
+            }
+            if resp.dragged_by(PointerButton::Primary) {
+                if let (Some(p), Some(last)) = (ptr_img, self.views[vi].last_drag_img) {
+                    // stamp the brush along the path so a quick stroke leaves no gaps
+                    let step = (brush_rx.min(brush_ry) * 0.5).max(0.3);
+                    let n = ((p - last).length() / step).ceil().max(1.0) as usize;
+                    for s in 1..=n {
+                        let q = last + (p - last) * (s as f32 / n as f32);
+                        self.annots.erase(&akey, q, brush_rx, brush_ry, dims, only);
+                    }
+                    self.views[vi].last_drag_img = Some(p);
+                }
+            }
+            if resp.drag_stopped() {
+                self.views[vi].last_drag_img = None;
+            }
+        }
+        if !erasing && (resp.clicked_by(PointerButton::Primary) || resp.secondary_clicked()) {
             if let Some(p) = ptr_img {
                 let primary_click = resp.clicked_by(PointerButton::Primary);
                 if primary_click && angle_pending {
@@ -1674,7 +1844,7 @@ impl ViewerApp {
             } else if let Some(mut d) = self.views[vi].draft.take() {
                 if d.tool == AnnTool::Freehand {
                     if d.pts.len() >= 3 && annot::polygon_area(&d.pts) * (scale_px as f64).powi(2) > 20.0 {
-                        self.annots.add(akey.clone(), Shape::Poly(d.pts));
+                        self.add_roi(akey.clone(), Shape::Poly(d.pts));
                     }
                 } else if d.waiting {
                     self.views[vi].draft = Some(d);
@@ -1690,10 +1860,10 @@ impl ViewerApp {
                             self.annots.add(akey.clone(), Shape::Line(a, b));
                         }
                         AnnTool::Rect => {
-                            self.annots.add(akey.clone(), Shape::Rect(a, b));
+                            self.add_roi(akey.clone(), Shape::Rect(a, b));
                         }
                         AnnTool::Ellipse => {
-                            self.annots.add(akey.clone(), Shape::Ellipse(a, b));
+                            self.add_roi(akey.clone(), Shape::Ellipse(a, b));
                         }
                         AnnTool::Arrow => {
                             self.annots.add(akey.clone(), Shape::Arrow(a, b));
@@ -1756,22 +1926,70 @@ impl ViewerApp {
         // measurements / annotations
         if self.show_annots {
             let to_screen = |p: Pos2| self.image_to_screen(vi, img_rect, p, frame.width, frame.height);
+            let idx = self.views[vi].index;
+            let mut n_roi = 0;
             for a in self.annots.list(&akey) {
-                let mut labels = annot::measure(&a.shape, frame, img.pixel_spacing, self.annots.cm, &unit);
-                if let Some(l) = self.masked_roi_label(vi, &a.shape, frame, &unit) {
-                    labels.insert(0, l);
+                let mut labels = if a.tag.role == Role::Level { vec![] } else { annot::measure(&a.shape, frame, img.pixel_spacing, self.annots.cm, &unit) };
+                if a.tag.role != Role::Level {
+                    if let Some(l) = self.masked_roi_label(vi, &a.shape, frame, &unit) {
+                        labels.insert(0, l);
+                    }
                 }
-                annot::draw(&painter, &a.shape, self.annots.is_selected(&akey, a.id), &labels, &to_screen);
+                if annot::is_area(&a.shape) && self.analysis() {
+                    if a.tag.role == Role::Level {
+                        let l = a.tag.level.map(|l| LEVELS[l as usize]).unwrap_or("?");
+                        labels.insert(0, format!("레벨 {l}"));
+                    } else {
+                        n_roi += 1;
+                        let e = self.effective_tag(vi, idx, a, dims);
+                        let t = e.text();
+                        let role = if a.tag.role == Role::General { String::new() } else { format!("{} ", a.tag.role.name()) };
+                        labels.insert(0, if t.is_empty() { format!("ROI {n_roi} {role}") } else { format!("ROI {n_roi} {role}· {t}") });
+                        // vertebra / muscle ROIs: class + mean only, so several ROIs stay readable
+                        // (full numbers are in the analysis and Bone ROI panels)
+                        if a.tag.role != Role::General {
+                            labels.truncate(2);
+                        }
+                    }
+                }
+                annot::draw_with(&painter, &a.shape, self.annots.is_selected(&akey, a.id), a.tag.role.color(), &labels, &to_screen);
             }
             // ROIs drawn in other panes on the same plane (e.g. on the PDFF map) are shown here
             // too, with this image's value inside them
             if self.link_rois && self.analysis() {
-                for (poly, label) in self.linked_rois(vi, frame, &unit) {
-                    let pts: Vec<Pos2> = poly.iter().map(|p| to_screen(*p)).collect();
-                    if pts.len() >= 3 {
-                        let br = pts.iter().fold(pts[0], |m, p| if p.x + p.y > m.x + m.y { *p } else { m });
-                        painter.add(egui::Shape::closed_line(pts, Stroke::new(1.6_f32, Color32::from_rgb(80, 230, 230))));
-                        shadow_text(&painter, br + Vec2::new(6.0, 4.0), Align2::LEFT_TOP, &label, 13.0, Color32::from_rgb(120, 240, 240));
+                for (segs, at, label) in self.linked_rois(vi, frame, &unit) {
+                    for [a, b] in segs {
+                        painter.line_segment([to_screen(a), to_screen(b)], Stroke::new(1.6_f32, Color32::from_rgb(80, 230, 230)));
+                    }
+                    shadow_text(&painter, to_screen(at) + Vec2::new(6.0, 4.0), Align2::LEFT_TOP, &label, 13.0, Color32::from_rgb(120, 240, 240));
+                }
+            }
+            // Bone ROI: the near / far bands around the vertebra and the anterior / posterior split
+            if self.show_bone && self.show_bands && self.analysis() {
+                self.draw_bands(&painter, vi, idx, &akey, dims, img.pixel_spacing, &to_screen);
+            }
+            if self.show_bone && self.analysis() {
+                if let Some(g) = self.views[vi].geoms.get(idx).copied().flatten() {
+                    if let Some(l) = self.level_for_plane(&g, &self.views[vi].frame_of_ref.clone()) {
+                        let t = format!("레벨 {} (sagittal 레벨 박스)", LEVELS[l as usize]);
+                        shadow_text(&painter, rect.center_top() + Vec2::new(0.0, 58.0), Align2::CENTER_TOP, &t, 15.0, Role::Level.color());
+                    }
+                }
+            }
+            // eraser brush
+            if erasing {
+                if let Some(hp) = resp.hover_pos().or(resp.interact_pointer_pos()) {
+                    if let Some(ip) = self.screen_to_image(vi, img_rect, hp, frame.width, frame.height) {
+                        let c = to_screen(ip);
+                        let ex = (to_screen(ip + Vec2::new(brush_rx, 0.0)) - c).length();
+                        let ey = (to_screen(ip + Vec2::new(0.0, brush_ry)) - c).length();
+                        let pts: Vec<Pos2> = (0..40)
+                            .map(|i| {
+                                let t = i as f32 / 40.0 * std::f32::consts::TAU;
+                                c + Vec2::new(ex * t.cos(), ey * t.sin())
+                            })
+                            .collect();
+                        painter.add(egui::Shape::closed_line(pts, Stroke::new(1.5_f32, Color32::from_rgb(255, 120, 120))));
                     }
                 }
             }
@@ -1976,7 +2194,7 @@ impl ViewerApp {
                     ("↑ ↓ / PgUp PgDn / Home End", "영상 넘기기"),
                     ("W  P  Z  M", "W/L · 이동 · 확대 · 돋보기 도구"),
                     ("S", "선택 도구 (측정/주석 고르기·옮기기)"),
-                    ("L  G  B  E  D  T", "길이 · 각도 · 사각형 · 타원 · 자유 ROI · 글자"),
+                    ("L  G  B  E  D  T  X", "길이 · 각도 · 사각형 · 타원 · 자유 ROI · 글자 · 부분 지우기"),
                     ("Q", "정량 분석 패널 열기/닫기"),
                     ("Delete", "선택한 측정/주석 지우기"),
                     ("Ctrl + Z", "측정/주석 되돌리기"),
@@ -2042,8 +2260,10 @@ impl ViewerApp {
 
     /// First line of an ROI label on a PDFF map while R2* hiding is on.
     fn masked_roi_label(&self, vi: usize, shape: &Shape, frame: &Frame, unit: &annot::ValueUnit) -> Option<String> {
-        let poly = annot::polygon_of(shape)?;
-        let pts = quant::raster(&poly, (frame.width, frame.height));
+        if !annot::is_area(shape) {
+            return None;
+        }
+        let pts = annot::roi_points(shape, (frame.width, frame.height));
         let (keep, thr) = self.r2_keep(vi, &pts, frame)?;
         let Pixels::Mono(v) = &frame.pixels else { return None };
         let vals: Vec<f64> = pts
@@ -2066,7 +2286,13 @@ impl ViewerApp {
         let v = &self.views[vi];
         let my = v.geoms.get(v.index).copied().flatten()?;
         let uid = v.series_uid.clone()?;
-        let r = self.find_series(&uid)?;
+        self.partner_at(&uid, &v.frame_of_ref, &my, kind)
+    }
+
+    /// The image of `kind` in the same study as series `uid` that lies on plane `my` (≤ 2 mm).
+    fn partner_at(&self, uid: &str, my_for: &str, my: &Geom, kind: MapKind) -> Option<(ImgKey, u32, Geom)> {
+        let my = *my;
+        let r = self.find_series(uid)?;
         let study = self.lib.study(r)?;
         let mut best: Option<(f64, bool, ImgKey, u32, Geom)> = None;
         for s in &study.series {
@@ -2074,7 +2300,7 @@ impl ViewerApp {
                 continue;
             }
             let fr = s.frame_of_ref();
-            if !fr.is_empty() && !v.frame_of_ref.is_empty() && fr != v.frame_of_ref {
+            if !fr.is_empty() && !my_for.is_empty() && fr != my_for {
                 continue;
             }
             let stack = s.stack();
@@ -2160,7 +2386,7 @@ impl ViewerApp {
 
     /// ROIs drawn in other visible panes whose image lies on the same plane, mapped into pane
     /// `vi`'s pixel coordinates, each with this pane's value inside it.
-    fn linked_rois(&self, vi: usize, frame: &Frame, unit: &annot::ValueUnit) -> Vec<(Vec<Pos2>, String)> {
+    fn linked_rois(&self, vi: usize, frame: &Frame, unit: &annot::ValueUnit) -> Vec<(Vec<[Pos2; 2]>, Pos2, String)> {
         let mut out = Vec::new();
         let Some(my) = self.views[vi].geoms.get(self.views[vi].index).copied().flatten() else { return out };
         let mine = self.views[vi].current().cloned();
@@ -2180,18 +2406,49 @@ impl ViewerApp {
             if !gj.parallel_to(&my) || quant::plane_distance(&gj, &my) > 2.0 {
                 continue;
             }
-            for (n, a) in self.annots.list(&kj).iter().enumerate() {
-                let Some(poly) = annot::polygon_of(&a.shape) else { continue };
-                let mapped: Vec<Pos2> = poly.iter().map(|p| quant::map_point(*p, &gj, &my)).collect();
-                let vals = quant::sample_polygon(frame, &mapped, (frame.width, frame.height), &|p| p);
+            let mut n = 0;
+            for a in self.annots.list(&kj).iter() {
+                if !annot::is_area(&a.shape) || a.tag.role == Role::Level {
+                    continue;
+                }
+                n += 1;
+                let mp = |p: Pos2| quant::map_point(p, &gj, &my);
+                let (segs, vals): (Vec<[Pos2; 2]>, Vec<f64>) = match &a.shape {
+                    Shape::Mask(m) => {
+                        let segs = m.edges().into_iter().map(|[p, q]| [mp(p), mp(q)]).collect();
+                        let src = (gj.cols, gj.rows);
+                        let pts: Vec<Pos2> = annot::roi_points(&a.shape, src).into_iter().map(mp).collect();
+                        let vals = match &frame.pixels {
+                            Pixels::Mono(v) => pts
+                                .iter()
+                                .filter(|p| p.x >= 0.0 && p.y >= 0.0 && p.x < frame.width as f32 && p.y < frame.height as f32)
+                                .map(|p| v[p.y as usize * frame.width as usize + p.x as usize] as f64)
+                                .filter(|x| x.is_finite())
+                                .collect(),
+                            Pixels::Rgb(_) => vec![],
+                        };
+                        (segs, vals)
+                    }
+                    s => {
+                        let Some(poly) = annot::polygon_of(s) else { continue };
+                        let mapped: Vec<Pos2> = poly.iter().map(|p| mp(*p)).collect();
+                        let vals = quant::sample_polygon(frame, &mapped, (frame.width, frame.height), &|p| p);
+                        let segs = (0..mapped.len()).map(|i| [mapped[i], mapped[(i + 1) % mapped.len()]]).collect();
+                        (segs, vals)
+                    }
+                };
+                if segs.is_empty() {
+                    continue;
+                }
+                let at = segs.iter().flat_map(|s| s.iter()).fold(segs[0][0], |m, p| if p.x + p.y > m.x + m.y { *p } else { m });
                 let text = match quant::stats(&vals, unit.scale) {
                     Some(st) => {
                         let head = if unit.label.is_empty() { "평균" } else { unit.label };
-                        format!("연동 ROI {} · {head} {}", n + 1, unit.fmt(st.mean))
+                        format!("연동 ROI {n} · {head} {}", unit.fmt(st.mean))
                     }
-                    None => format!("연동 ROI {}", n + 1),
+                    None => format!("연동 ROI {n}"),
                 };
-                out.push((mapped, text));
+                out.push((segs, at, text));
             }
         }
         out
@@ -2281,6 +2538,816 @@ impl ViewerApp {
                 Ok(format!("{:.2} mg Fe/g (건조 간 중량, R2* 평균 {:.1} 1/s 기준, Wood 2005)", quant::lic_from_r2star_15t(st.mean), st.mean))
             }
         }
+    }
+
+    // ---------------------------------------------------------------------------------------
+    // ROI classification (level / side / anterior-posterior) and the Bone ROI panel
+    // ---------------------------------------------------------------------------------------
+
+    /// New area ROI, tagged with the role chosen in the Bone ROI panel.
+    fn add_roi(&mut self, k: AKey, s: Shape) {
+        let mut tag = RoiTag { role: self.draw_role, ..Default::default() };
+        if self.draw_role == Role::Level {
+            tag.level = Some(self.next_level);
+            if (self.next_level as usize) + 1 < LEVELS.len() {
+                self.next_level += 1;
+            }
+            self.message = format!("레벨 박스 {} 를 만들었습니다. 다음 박스는 {} 입니다.", LEVELS[tag.level.unwrap_or(0) as usize], LEVELS[self.next_level as usize]);
+        }
+        self.annots.add_tagged(k, s, tag);
+    }
+
+    /// Checks (`--test-bone`): draw a vertebra, two muscles, a sagittal level box and one erase.
+    fn place_test_bone(&mut self) {
+        let (Some(k0), Some(img0), Some(k1)) = (self.views[0].current().cloned(), self.current_image(0), self.views[1].current().cloned()) else { return };
+        let f = &img0.frames[0];
+        let (w, h) = (f.width as f32, f.height as f32);
+        let fr: Vec<f32> = std::env::var("DV_TEST_BONE")
+            .ok()
+            .map(|s| s.split(',').filter_map(|x| x.trim().parse().ok()).collect())
+            .filter(|v: &Vec<f32>| v.len() == 4)
+            .unwrap_or(vec![0.43, 0.44, 0.57, 0.58]);
+        let (a, b) = (Pos2::new(fr[0] * w, fr[1] * h), Pos2::new(fr[2] * w, fr[3] * h));
+        let (vw, vh) = (b.x - a.x, b.y - a.y);
+        let role = |r: Role| RoiTag { role: r, ..Default::default() };
+        self.annots.add_tagged(k0.clone(), Shape::Ellipse(a, b), role(Role::Vertebra));
+        // paraspinal muscles behind and to each side of the vertebra
+        let my = b.y + vh * 0.55;
+        for sx in [-1.0f32, 1.0] {
+            let cx = (a.x + b.x) / 2.0 + sx * vw * 0.55;
+            self.annots.add_tagged(k0.clone(), Shape::Ellipse(Pos2::new(cx - vw * 0.38, my - vh * 0.45), Pos2::new(cx + vw * 0.38, my + vh * 0.45)), role(Role::Muscle));
+        }
+        // psoas-like muscle in front, then erase a bite out of it
+        let pc = Pos2::new(a.x - vw * 0.25, (a.y + b.y) / 2.0);
+        let pid = self.annots.add_tagged(k0.clone(), Shape::Ellipse(pc - Vec2::new(vw * 0.3, vh * 0.35), pc + Vec2::new(vw * 0.3, vh * 0.35)), role(Role::Muscle));
+        self.annots.begin_edit(&k0);
+        self.annots.erase(&k0, pc + Vec2::new(vw * 0.3, 0.0), vw * 0.15, vw * 0.15, (f.width, f.height), Some(pid));
+        // level box on the sagittal pane around where the axial plane cuts it
+        let ga = self.views[0].geoms.get(self.views[0].index).copied().flatten();
+        let gs = self.views[1].geoms.get(self.views[1].index).copied().flatten();
+        if let (Some(ga), Some(gs)) = (ga, gs) {
+            if let Some(((x0, y0), (x1, y1))) = gs.intersect(&ga) {
+                let c = Pos2::new(((x0 + x1) / 2.0) as f32, ((y0 + y1) / 2.0) as f32);
+                let mut t = role(Role::Level);
+                t.level = Some(4);
+                self.annots.add_tagged(k1, Shape::Rect(c - Vec2::new(22.0, 12.0), c + Vec2::new(22.0, 12.0)), t);
+            }
+        }
+        self.annots.selected = None;
+        self.show_bone = true;
+        self.show_quant = true;
+        self.test_bone = false;
+    }
+
+    /// "Partial erase" button and its brush settings (tool bar, analysis panel, Bone ROI panel).
+    fn erase_controls(&mut self, ui: &mut egui::Ui) {
+        if ui
+            .selectable_label(self.tool == Tool::Erase, RichText::new("✂ 부분 지우기").color(Color32::from_rgb(255, 150, 150)))
+            .on_hover_text("ROI 위를 문질러 그 부분만 지웁니다 (X). 전부 지우면 ROI가 없어집니다. 되돌리기: Ctrl+Z")
+            .clicked()
+        {
+            self.set_tool(Tool::Erase);
+        }
+        if self.tool == Tool::Erase {
+            ui.add(egui::DragValue::new(&mut self.erase_mm).range(0.5..=30.0).speed(0.1).prefix("반지름 ").suffix(" mm"))
+                .on_hover_text("지우개 크기 (반지름, mm)");
+            ui.checkbox(&mut self.erase_selected_only, "선택 ROI만")
+                .on_hover_text("켜면 선택된 ROI만 지웁니다 (겹친 ROI 중 하나만 고칠 때)");
+        }
+    }
+
+    /// Where image `k` lies (any series in the library), cached until the library changes.
+    fn key_info(&self, k: &AKey) -> Option<KeyInfo> {
+        {
+            let c = self.key_info.borrow();
+            if !c.is_empty() {
+                return c.get(k).cloned();
+            }
+        }
+        let mut c = self.key_info.borrow_mut();
+        for r in self.lib.all_series() {
+            let Some(s) = self.lib.series(r) else { continue };
+            let fr = s.frame_of_ref();
+            let desc = format!("{}{}", s.number.map(|n| format!("Se {n} ")).unwrap_or_default(), s.desc);
+            for (i, (key, g)) in s.stack().into_iter().zip(s.stack_geoms()).enumerate() {
+                c.insert(key, KeyInfo { geom: g, frame_of_ref: fr.clone(), desc: desc.clone(), index: i });
+            }
+        }
+        c.get(k).cloned()
+    }
+
+    fn is_axial(&self, vi: usize) -> bool {
+        let v = &self.views[vi];
+        v.geoms.get(v.index).copied().flatten().map(|g| g.normal()[2].abs() > 0.7).unwrap_or(false)
+    }
+
+    /// Spine level of the plane `g`: the sagittal level box this plane passes through (the one
+    /// whose centre is closest to the plane when it cuts several).
+    fn level_for_plane(&self, g: &Geom, my_for: &str) -> Option<u8> {
+        let n = g.normal();
+        let d0 = dot(g.ipp, n);
+        let mut best: Option<(f64, u8)> = None;
+        for (k, a) in self.annots.iter() {
+            if a.tag.role != Role::Level {
+                continue;
+            }
+            let Some(l) = a.tag.level else { continue };
+            let Some(info) = self.key_info(k) else { continue };
+            let Some(lg) = info.geom else { continue };
+            if lg.parallel_to(g) {
+                continue;
+            }
+            if !my_for.is_empty() && !info.frame_of_ref.is_empty() && my_for != info.frame_of_ref {
+                continue;
+            }
+            let pts: Vec<Pos2> = match &a.shape {
+                Shape::Mask(_) => annot::roi_points(&a.shape, (lg.cols, lg.rows)),
+                s => annot::polygon_of(s).unwrap_or_default(),
+            };
+            if pts.is_empty() {
+                continue;
+            }
+            let (mut lo, mut hi, mut sum) = (f64::MAX, f64::MIN, 0.0);
+            for p in &pts {
+                let s = dot(lg.to_patient(p.x as f64 - 0.5, p.y as f64 - 0.5), n) - d0;
+                lo = lo.min(s);
+                hi = hi.max(s);
+                sum += s;
+            }
+            if lo <= 0.0 && hi >= 0.0 {
+                let score = (sum / pts.len() as f64).abs();
+                if best.map(|b| score < b.0).unwrap_or(true) {
+                    best = Some((score, l));
+                }
+            }
+        }
+        best.map(|b| b.1)
+    }
+
+    /// The vertebra ROI that slice `idx` of pane `vi` is referred to: on the same image, or
+    /// else the nearest one on a parallel plane within 15 mm (any series, same frame of reference).
+    fn vertebra_ref(&self, vi: usize, idx: usize) -> Option<VertRef> {
+        let v = &self.views[vi];
+        let key = v.stack.get(idx)?.clone();
+        let my = v.geoms.get(idx).copied().flatten();
+        let dims = my.map(|g| (g.cols, g.rows)).unwrap_or(v.last_dims);
+        let own: Vec<Pos2> = self
+            .annots
+            .list(&key)
+            .iter()
+            .filter(|a| a.tag.role == Role::Vertebra)
+            .flat_map(|a| annot::roi_points(&a.shape, dims))
+            .collect();
+        if !own.is_empty() {
+            let c = centroid(&own);
+            return Some(VertRef { com_px: c, com_pt: my.map(|g| g.to_patient(c.x as f64 - 0.5, c.y as f64 - 0.5)) });
+        }
+        let my = my?;
+        let mut best: Option<(f64, [f64; 3])> = None;
+        for (k, a) in self.annots.iter() {
+            if a.tag.role != Role::Vertebra {
+                continue;
+            }
+            let Some(info) = self.key_info(k) else { continue };
+            let Some(g) = info.geom else { continue };
+            if !g.parallel_to(&my) || (!v.frame_of_ref.is_empty() && !info.frame_of_ref.is_empty() && v.frame_of_ref != info.frame_of_ref) {
+                continue;
+            }
+            let d = quant::plane_distance(&my, &g);
+            if d > 15.0 || best.map(|b| d >= b.0).unwrap_or(false) {
+                continue;
+            }
+            let pts = annot::roi_points(&a.shape, (g.cols, g.rows));
+            if pts.is_empty() {
+                continue;
+            }
+            let c = centroid(&pts);
+            best = Some((d, g.to_patient(c.x as f64 - 0.5, c.y as f64 - 0.5)));
+        }
+        let (_, w) = best?;
+        let (x, y) = my.to_pixel(w);
+        Some(VertRef { com_px: Pos2::new(x as f32 + 0.5, y as f32 + 0.5), com_pt: Some(w) })
+    }
+
+    /// Level / side / anterior-posterior of ROI `a` on slice `idx` of pane `vi`: what was set by
+    /// hand, otherwise worked out automatically (level from the sagittal level boxes; side and
+    /// anterior/posterior from where the ROI's centre of mass lies against the vertebra's).
+    fn effective_tag(&self, vi: usize, idx: usize, a: &Ann, dims: (u32, u32)) -> EffTag {
+        let mut e = EffTag::default();
+        let v = &self.views[vi];
+        let g = v.geoms.get(idx).copied().flatten();
+        e.level = match a.tag.level {
+            Some(l) => Some((l, true)),
+            None => {
+                // a level set by hand on the vertebra ROI of this image counts for the whole slice
+                let from_vert = v
+                    .stack
+                    .get(idx)
+                    .and_then(|k| self.annots.list(k).iter().find(|x| x.tag.role == Role::Vertebra && x.tag.level.is_some()).and_then(|x| x.tag.level));
+                from_vert.map(|l| (l, false)).or_else(|| g.and_then(|g| self.level_for_plane(&g, &v.frame_of_ref)).map(|l| (l, false)))
+            }
+        };
+        if a.tag.role == Role::Level {
+            return e;
+        }
+        e.side = a.tag.side.map(|s| (s, true));
+        e.ap = a.tag.ap.map(|x| (x, true));
+        if a.tag.role == Role::Vertebra || (e.side.is_some() && e.ap.is_some()) {
+            return e;
+        }
+        let Some(vr) = self.vertebra_ref(vi, idx) else { return e };
+        let pts = annot::roi_points(&a.shape, dims);
+        if pts.is_empty() {
+            return e;
+        }
+        let c = centroid(&pts);
+        // DICOM patient axes: +x = patient's left, +y = posterior
+        let (dx, dy) = match (g, vr.com_pt) {
+            (Some(g), Some(vp)) => {
+                let w = g.to_patient(c.x as f64 - 0.5, c.y as f64 - 0.5);
+                (w[0] - vp[0], w[1] - vp[1])
+            }
+            _ => ((c.x - vr.com_px.x) as f64, (c.y - vr.com_px.y) as f64),
+        };
+        if e.side.is_none() {
+            e.side = Some((if dx.abs() < 5.0 { Side::Mid } else if dx > 0.0 { Side::Lt } else { Side::Rt }, false));
+        }
+        if e.ap.is_none() {
+            e.ap = Some((if dy > 0.0 { Ap::Posterior } else { Ap::Anterior }, false));
+        }
+        e
+    }
+
+    /// Values of `kind` (in display units, NaN where none) at pixel centres `pts` of slice `idx`
+    /// of pane `vi`: from the image itself or from the same-plane image of that kind.
+    fn sample_kind(&self, vi: usize, idx: usize, kind: MapKind, pts: &[Pos2]) -> Result<Vec<f64>, String> {
+        let v = &self.views[vi];
+        let (key, fno) = v.stack.get(idx).cloned().ok_or("영상 없음")?;
+        let get = |k: &ImgKey, f: u32| -> Result<(Arc<Image>, usize), String> {
+            match self.dec.get(k, false) {
+                Entry::Ready(img) if !img.frames.is_empty() => {
+                    let fi = (f as usize).min(img.frames.len() - 1);
+                    Ok((img, fi))
+                }
+                Entry::Ready(_) => Err("빈 영상".into()),
+                Entry::Loading => Err("불러오는 중...".into()),
+                Entry::Failed(r) => Err(r),
+            }
+        };
+        let sample = |f: &Frame, q: Pos2, sc: f64| -> f64 {
+            let (x, y) = (q.x.floor() as i64, q.y.floor() as i64);
+            if x < 0 || y < 0 || x >= f.width as i64 || y >= f.height as i64 {
+                return f64::NAN;
+            }
+            match &f.pixels {
+                Pixels::Mono(px) => px[y as usize * f.width as usize + x as usize] as f64 * sc,
+                Pixels::Rgb(_) => f64::NAN,
+            }
+        };
+        if kind == v.kind {
+            let (img, fi) = get(&key, fno)?;
+            let f = &img.frames[fi];
+            let sc = v.scale_override.unwrap_or_else(|| quant::detect_scale(kind, f));
+            return Ok(pts.iter().map(|p| sample(f, *p, sc)).collect());
+        }
+        let my = v.geoms.get(idx).copied().flatten().ok_or("위치 정보(DICOM 좌표)가 없습니다")?;
+        let uid = v.series_uid.clone().ok_or("시리즈 없음")?;
+        let (pk, pf, pg) = self.partner_at(&uid, &v.frame_of_ref, &my, kind).ok_or_else(|| format!("같은 위치의 {} 영상 없음", kind.name()))?;
+        let (img, fi) = get(&pk, pf)?;
+        let f = &img.frames[fi];
+        let sc = quant::detect_scale(kind, f);
+        Ok(pts.iter().map(|p| sample(f, quant::map_point(*p, &my, &pg), sc)).collect())
+    }
+
+    fn zone_names(&self) -> [String; NZ] {
+        let (b, o) = (self.band_mm, self.outer_mm);
+        [
+            "척추뼈".into(),
+            "근육 전체".into(),
+            format!("앞 0–{b:.0}mm"),
+            format!("뒤 0–{b:.0}mm"),
+            format!("앞 {b:.0}–{o:.0}mm"),
+            format!("뒤 {b:.0}–{o:.0}mm"),
+        ]
+    }
+
+    /// `slice_zones`, kept until the ROIs or settings change (not kept while images still load).
+    fn slice_zones_cached(&self, vi: usize, idx: usize) -> Result<Rc<SliceZones>, String> {
+        let key = self.views[vi].stack.get(idx).cloned().ok_or("영상 없음")?;
+        let v = &self.views[vi];
+        let sig = {
+            let mut hs = std::collections::hash_map::DefaultHasher::new();
+            (self.annots.rev, self.band_mm.to_bits(), self.outer_mm.to_bits(), self.r2_mask_on, self.r2_threshold(vi).to_bits()).hash(&mut hs);
+            (v.series_uid.clone(), v.kind.name(), v.scale_override.map(|s| s.to_bits())).hash(&mut hs);
+            hs.finish()
+        };
+        if let Some((s, z)) = self.zone_cache.borrow().get(&key) {
+            if *s == sig {
+                return Ok(z.clone());
+            }
+        }
+        let z = Rc::new(self.slice_zones(vi, idx)?);
+        if !z.note.iter().any(|n| n.contains("불러오는")) {
+            self.zone_cache.borrow_mut().insert(key, (sig, z.clone()));
+        }
+        Ok(z)
+    }
+
+    /// Zones of slice `idx` of pane `vi` with their PDFF and R2* values.
+    fn slice_zones(&self, vi: usize, idx: usize) -> Result<SliceZones, String> {
+        let v = &self.views[vi];
+        let key = v.stack.get(idx).cloned().ok_or("영상 없음")?;
+        let img = match self.dec.get(&key.0, false) {
+            Entry::Ready(img) if !img.frames.is_empty() => img,
+            Entry::Failed(r) => return Err(r),
+            _ => return Err("불러오는 중...".into()),
+        };
+        let f0 = &img.frames[(key.1 as usize).min(img.frames.len() - 1)];
+        let dims = (f0.width, f0.height);
+        let (w, h) = (dims.0 as usize, dims.1 as usize);
+        let g = v.geoms.get(idx).copied().flatten();
+        let (sx, sy) = g.map(|g| (g.col_sp, g.row_sp)).or(img.pixel_spacing.map(|(r, c)| (c, r))).unwrap_or((1.0, 1.0));
+        let mut vmask = vec![false; w * h];
+        let mut mmask = vec![false; w * h];
+        let mut manual_level = None;
+        for a in self.annots.list(&key) {
+            let m = match a.tag.role {
+                Role::Vertebra => {
+                    manual_level = manual_level.or(a.tag.level);
+                    &mut vmask
+                }
+                Role::Muscle => &mut mmask,
+                _ => continue,
+            };
+            for p in annot::roi_points(&a.shape, dims) {
+                m[p.y as usize * w + p.x as usize] = true;
+            }
+        }
+        let vpts: Vec<Pos2> = (0..w * h).filter(|i| vmask[*i]).map(|i| Pos2::new((i % w) as f32 + 0.5, (i / w) as f32 + 0.5)).collect();
+        if vpts.is_empty() {
+            return Err("이 영상에 척추뼈 ROI가 없습니다".into());
+        }
+        let has_muscle = mmask.iter().any(|b| *b);
+        let dist = quant::distance_mm(&vmask, w, h, sx, sy);
+        let com = centroid(&vpts);
+        // change of the patient's anterior-posterior coordinate per pixel step in x and y
+        let (ax, ay) = g.map(|g| (g.row[1] * g.col_sp, g.col[1] * g.row_sp)).unwrap_or((0.0, sy));
+        let mut zpts: Vec<Vec<Pos2>> = vec![vec![]; NZ];
+        for y in 0..h {
+            for x in 0..w {
+                let i = y * w + x;
+                let p = Pos2::new(x as f32 + 0.5, y as f32 + 0.5);
+                if vmask[i] {
+                    zpts[0].push(p);
+                    continue;
+                }
+                if has_muscle {
+                    if !mmask[i] {
+                        continue;
+                    }
+                    zpts[1].push(p);
+                }
+                let d = dist[i] as f64;
+                let near = d <= self.band_mm;
+                let far = d > self.band_mm && d <= self.outer_mm;
+                if !near && !far {
+                    continue;
+                }
+                let post = (p.x - com.x) as f64 * ax + (p.y - com.y) as f64 * ay > 0.0;
+                zpts[match (near, post) {
+                    (true, false) => 2,
+                    (true, true) => 3,
+                    (false, false) => 4,
+                    (false, true) => 5,
+                }]
+                .push(p);
+            }
+        }
+        let all: Vec<Pos2> = zpts.iter().flatten().copied().collect();
+        let mut note = Vec::new();
+        let pd = self.sample_kind(vi, idx, MapKind::Pdff, &all);
+        let r2 = self.sample_kind(vi, idx, MapKind::R2Star, &all);
+        if let Err(e) = &pd {
+            note.push(format!("PDFF: {e}"));
+        }
+        if let Err(e) = &r2 {
+            note.push(format!("R2*: {e}"));
+        }
+        let thr = self.r2_threshold(vi);
+        let mask_on = self.r2_mask_on && r2.is_ok();
+        let mut out = SliceZones {
+            idx,
+            level: manual_level.or_else(|| g.and_then(|g| self.level_for_plane(&g, &v.frame_of_ref))),
+            has_muscle,
+            pdff: vec![vec![]; NZ],
+            r2: vec![vec![]; NZ],
+            dropped: vec![0; NZ],
+            area_mm2: vec![0.0; NZ],
+            note,
+        };
+        let mut off = 0;
+        for (z, zp) in zpts.iter().enumerate() {
+            for j in off..off + zp.len() {
+                let rv = r2.as_ref().ok().map(|v| v[j]);
+                if let Some(r) = rv.filter(|r| r.is_finite()) {
+                    out.r2[z].push(r);
+                }
+                if let Some(p) = pd.as_ref().ok().map(|v| v[j]).filter(|p| p.is_finite()) {
+                    if mask_on && rv.map(|r| r > thr).unwrap_or(false) {
+                        out.dropped[z] += 1;
+                    } else {
+                        out.pdff[z].push(p);
+                    }
+                }
+            }
+            off += zp.len();
+            out.area_mm2[z] = zp.len() as f64 * sx * sy;
+        }
+        Ok(out)
+    }
+
+    /// Near / far band outlines around the vertebra ROI and the anterior / posterior split line.
+    #[allow(clippy::too_many_arguments)]
+    fn draw_bands(&self, painter: &egui::Painter, vi: usize, idx: usize, akey: &AKey, dims: (u32, u32), spacing: Option<(f64, f64)>, to_screen: &dyn Fn(Pos2) -> Pos2) {
+        if !self.annots.list(akey).iter().any(|a| a.tag.role == Role::Vertebra) {
+            return;
+        }
+        let g = self.views[vi].geoms.get(idx).copied().flatten();
+        let (sx, sy) = g.map(|g| (g.col_sp, g.row_sp)).or(spacing.map(|(r, c)| (c, r))).unwrap_or((1.0, 1.0));
+        let sig = {
+            let mut hs = std::collections::hash_map::DefaultHasher::new();
+            (self.annots.rev, self.band_mm.to_bits(), self.outer_mm.to_bits(), dims, sx.to_bits(), sy.to_bits()).hash(&mut hs);
+            hs.finish()
+        };
+        let cached = self.band_cache.borrow().get(akey).filter(|c| c.0 == sig).map(|c| c.1.clone());
+        let bo = match cached {
+            Some(b) => b,
+            None => {
+                let (w, h) = (dims.0 as usize, dims.1 as usize);
+                let mut vmask = vec![false; w * h];
+                let mut vpts = Vec::new();
+                for a in self.annots.list(akey) {
+                    if a.tag.role == Role::Vertebra {
+                        for p in annot::roi_points(&a.shape, dims) {
+                            vmask[p.y as usize * w + p.x as usize] = true;
+                            vpts.push(p);
+                        }
+                    }
+                }
+                if vpts.is_empty() {
+                    return;
+                }
+                let dist = quant::distance_mm(&vmask, w, h, sx, sy);
+                let ring = |lim: f64| {
+                    let pts: Vec<Pos2> = (0..w * h).filter(|i| (dist[*i] as f64) <= lim).map(|i| Pos2::new((i % w) as f32 + 0.5, (i / w) as f32 + 0.5)).collect();
+                    annot::Mask::from_points(&pts).edges()
+                };
+                let b = Rc::new(BandOutline { near: ring(self.band_mm), far: ring(self.outer_mm), com: centroid(&vpts) });
+                let mut c = self.band_cache.borrow_mut();
+                if c.len() > 64 {
+                    c.clear();
+                }
+                c.insert(akey.clone(), (sig, b.clone()));
+                b
+            }
+        };
+        for (segs, col) in [(&bo.near, Color32::from_rgba_unmultiplied(120, 190, 255, 190)), (&bo.far, Color32::from_rgba_unmultiplied(70, 120, 220, 190))] {
+            for [a, b] in segs.iter() {
+                painter.line_segment([to_screen(*a), to_screen(*b)], Stroke::new(1.0_f32, col));
+            }
+        }
+        let com = bo.com;
+        // image-pixel steps per mm along the patient's left (x) and posterior (y) axes
+        let (lx, py) = match g {
+            Some(g) => (
+                Vec2::new((g.row[0] / g.col_sp) as f32, (g.col[0] / g.row_sp) as f32),
+                Vec2::new((g.row[1] / g.col_sp) as f32, (g.col[1] / g.row_sp) as f32),
+            ),
+            None => (Vec2::new(1.0 / sx as f32, 0.0), Vec2::new(0.0, 1.0 / sy as f32)),
+        };
+        let half = (self.outer_mm + 40.0) as f32;
+        let col = Color32::from_rgb(255, 215, 90);
+        painter.extend(egui::Shape::dashed_line(&[to_screen(com - lx * half), to_screen(com + lx * half)], Stroke::new(1.2_f32, col), 6.0, 4.0));
+        let c = to_screen(com);
+        painter.line_segment([c - Vec2::new(5.0, 0.0), c + Vec2::new(5.0, 0.0)], Stroke::new(1.5_f32, col));
+        painter.line_segment([c - Vec2::new(0.0, 5.0), c + Vec2::new(0.0, 5.0)], Stroke::new(1.5_f32, col));
+        let o = (self.outer_mm + 6.0) as f32;
+        shadow_text(painter, to_screen(com - py * o), Align2::CENTER_CENTER, "A", 14.0, col);
+        shadow_text(painter, to_screen(com + py * o), Align2::CENTER_CENTER, "P", 14.0, col);
+    }
+
+    /// Numeric value of a metric (for graphs): this image's value (R2* hiding applied) or another
+    /// map's value at the same place.
+    fn metric_stats(&self, a: usize, m: Metric, pts: &[Pos2], own: &Frame) -> Option<quant::Stats> {
+        let kind = self.views[a].kind;
+        match m {
+            Metric::Own => {
+                let (v, sc) = self.values_at(a, kind, pts, own)?;
+                let vals: Vec<f64> = match self.r2_keep(a, pts, own) {
+                    Some((keep, _)) => v.into_iter().zip(keep).filter(|(x, k)| *k && x.is_finite()).map(|(x, _)| x).collect(),
+                    None => v.into_iter().filter(|x| x.is_finite()).collect(),
+                };
+                quant::stats(&vals, sc)
+            }
+            Metric::MapOf(k) => {
+                let (v, sc) = self.values_at(a, k, pts, own)?;
+                quant::stats(&v.into_iter().filter(|x| x.is_finite()).collect::<Vec<_>>(), sc)
+            }
+            _ => None,
+        }
+    }
+
+    fn bone_panel(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal(|ui| {
+            ui.heading("▣ Bone ROI");
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui.small_button("✖").on_hover_text("패널 닫기").clicked() {
+                    self.show_bone = false;
+                }
+            });
+        });
+        ui.label(
+            RichText::new("척추뼈와 근육을 자유 ROI로 그리면, 뼈 경계에서 가까운 띠와 바깥 띠(각각 앞/뒤)의 PDFF(IDEAL IQ)·R2*를 그래프로 보여줍니다.")
+                .small()
+                .weak(),
+        );
+
+        // 1. drawing
+        ui.separator();
+        ui.label(RichText::new("1. Axial 영상에 그리기 (자유 ROI)").strong());
+        ui.horizontal_wrapped(|ui| {
+            for (role, label, tip) in [
+                (Role::Vertebra, "▣ 척추뼈 ROI", "척추체(뼈) 둘레를 끌어서 그립니다. 띠·앞뒤 기준과 Rt/Lt 자동 분류의 기준이 됩니다."),
+                (Role::Muscle, "💪 근육 ROI", "근육(척추 주위근 등)을 그립니다. 여러 개 그리면 합쳐 '근육 전체'가 됩니다."),
+            ] {
+                let on = self.tool == Tool::Annot(AnnTool::Freehand) && self.draw_role == role;
+                if ui.selectable_label(on, RichText::new(label).color(role.color())).on_hover_text(tip).clicked() {
+                    self.draw_role = role;
+                    self.set_tool(Tool::Annot(AnnTool::Freehand));
+                }
+            }
+        });
+        ui.horizontal_wrapped(|ui| {
+            self.erase_controls(ui);
+            if ui.small_button("⟲ 되돌리기").on_hover_text("Ctrl+Z").clicked() {
+                self.cmd_undo();
+            }
+        });
+        ui.label(RichText::new("슬라이스마다 ROI를 더 그리거나(추가) 부분 지우기로 깎아낼 수 있습니다. 같은 영상의 같은 종류 ROI는 합쳐서 계산합니다.").small().weak());
+
+        // 2. level boxes
+        ui.separator();
+        ui.label(RichText::new("2. 레벨 박스 (Sagittal)").strong());
+        ui.label(
+            RichText::new("Sagittal 영상에 척추 높이마다 박스를 그리고 레벨을 정해 두면, 그 박스를 지나는 Axial 영상의 ROI가 그 레벨로 자동 분류됩니다.")
+                .small()
+                .weak(),
+        );
+        ui.horizontal_wrapped(|ui| {
+            ui.label("다음 레벨");
+            egui::ComboBox::from_id_salt("next_level").width(56.0).selected_text(LEVELS[self.next_level as usize]).show_ui(ui, |ui| {
+                for (i, n) in LEVELS.iter().enumerate() {
+                    ui.selectable_value(&mut self.next_level, i as u8, *n);
+                }
+            });
+            let col = Role::Level.color();
+            let on_box = self.tool == Tool::Annot(AnnTool::Rect) && self.draw_role == Role::Level;
+            if ui.selectable_label(on_box, RichText::new("□ 레벨 박스 그리기").color(col)).on_hover_text("Sagittal 영상에서 척추 하나를 끌어서 감쌉니다. 그릴 때마다 다음 레벨로 넘어갑니다.").clicked() {
+                self.draw_role = Role::Level;
+                self.set_tool(Tool::Annot(AnnTool::Rect));
+            }
+            let on_free = self.tool == Tool::Annot(AnnTool::Freehand) && self.draw_role == Role::Level;
+            if ui.selectable_label(on_free, RichText::new("✏ 자유형").color(col)).on_hover_text("레벨 영역을 자유 ROI로 그립니다").clicked() {
+                self.draw_role = Role::Level;
+                self.set_tool(Tool::Annot(AnnTool::Freehand));
+            }
+        });
+        let mut boxes: Vec<(AKey, u64, RoiTag, String)> = self
+            .annots
+            .iter()
+            .filter(|(_, a)| a.tag.role == Role::Level)
+            .map(|(k, a)| (k.clone(), a.id, a.tag, self.key_info(k).map(|i| format!("{} · {}번 영상", i.desc, i.index + 1)).unwrap_or_default()))
+            .collect();
+        boxes.sort_by_key(|b| (b.2.level.unwrap_or(99), b.1));
+        if boxes.is_empty() {
+            ui.label(RichText::new("레벨 박스가 없습니다. (없으면 레벨은 ROI마다 직접 고를 수 있습니다)").small().weak());
+        }
+        let mut changes: Vec<(AKey, u64, RoiTag)> = Vec::new();
+        let mut deletes: Vec<(AKey, u64)> = Vec::new();
+        let mut goto: Option<AKey> = None;
+        for (k, id, tag, where_) in &boxes {
+            ui.horizontal(|ui| {
+                let mut t = *tag;
+                egui::ComboBox::from_id_salt(("lvbox", *id))
+                    .width(52.0)
+                    .selected_text(RichText::new(t.level.map(|l| LEVELS[l as usize]).unwrap_or("?")).color(Role::Level.color()))
+                    .show_ui(ui, |ui| {
+                        for (i, n) in LEVELS.iter().enumerate() {
+                            ui.selectable_value(&mut t.level, Some(i as u8), *n);
+                        }
+                    });
+                if ui.small_button("보기").on_hover_text("이 박스가 있는 영상으로 이동").clicked() {
+                    goto = Some(k.clone());
+                }
+                if ui.small_button("🗑").on_hover_text("이 레벨 박스 지우기").clicked() {
+                    deletes.push((k.clone(), *id));
+                }
+                ui.label(RichText::new(where_).small().weak());
+                if t != *tag {
+                    changes.push((k.clone(), *id, t));
+                }
+            });
+        }
+        for (k, id, t) in changes {
+            self.annots.set_tag(&k, id, t);
+        }
+        for (k, id) in deletes {
+            self.annots.delete(&k, id);
+        }
+        if let Some(k) = goto {
+            let visible = self.rows * self.cols;
+            if let Some((vi, i)) = (0..visible).find_map(|vi| self.views[vi].stack.iter().position(|x| *x == k).map(|i| (vi, i))) {
+                self.views[vi].index = i;
+                self.active = vi;
+            } else {
+                self.message = "그 박스가 있는 시리즈를 화면에 띄운 뒤 다시 누르세요.".into();
+            }
+        }
+
+        // 3. bands
+        ui.separator();
+        ui.label(RichText::new("3. 뼈 주변 띠").strong());
+        ui.horizontal(|ui| {
+            ui.label("가까운 띠");
+            ui.add(egui::DragValue::new(&mut self.band_mm).range(2.0..=40.0).speed(0.2).suffix(" mm"));
+            ui.label("바깥 띠 끝");
+            ui.add(egui::DragValue::new(&mut self.outer_mm).range(3.0..=100.0).speed(0.2).suffix(" mm"));
+        });
+        if self.outer_mm <= self.band_mm {
+            self.outer_mm = self.band_mm + 1.0;
+        }
+        ui.checkbox(&mut self.show_bands, "영상에 띠 경계와 앞/뒤 나눔선 표시");
+        let thr_txt = format!("{:.0}", self.r2_threshold(self.bone_vi.min(3)));
+        ui.checkbox(&mut self.r2_mask_on, format!("R2* 높은 픽셀(> {thr_txt} 1/s)은 PDFF에서 빼기"))
+            .on_hover_text("분석 패널의 'R2* 높은 곳 가리기'와 같은 설정입니다. 뼈·금속 주변처럼 R2*가 높아 PDFF를 믿기 어려운 픽셀을 뺍니다.");
+        ui.label(
+            RichText::new("근육 ROI가 있으면 띠는 근육 ROI 안쪽만 셉니다 (없으면 띠 전체). 앞/뒤는 척추뼈 ROI 무게중심을 지나는 좌우 방향 선으로 나눕니다.")
+                .small()
+                .weak(),
+        );
+
+        // 4. results
+        ui.separator();
+        let visible = self.rows * self.cols;
+        let a = self.active;
+        let a_has = self.views[a].stack.iter().any(|k| self.annots.list(k).iter().any(|x| matches!(x.tag.role, Role::Vertebra | Role::Muscle)));
+        if self.is_axial(a) || a_has || self.bone_vi >= visible {
+            self.bone_vi = a;
+        }
+        let vi = self.bone_vi;
+        ui.label(RichText::new(format!("4. 결과 · 창 {} · {}", vi + 1, self.views[vi].title)).strong());
+        if self.views[vi].stack.is_empty() {
+            ui.label("영상이 없습니다.");
+            return;
+        }
+        let n_img = self.views[vi].stack.len();
+        let slices: Vec<usize> = (0..n_img).filter(|i| self.annots.list(&self.views[vi].stack[*i]).iter().any(|x| x.tag.role == Role::Vertebra)).collect();
+        if slices.is_empty() {
+            ui.label("이 시리즈에 척추뼈 ROI가 없습니다. 1번의 '척추뼈 ROI'로 Axial 영상에 그리세요.");
+            return;
+        }
+        let results: Vec<Rc<SliceZones>> = slices.iter().filter_map(|i| self.slice_zones_cached(vi, *i).ok()).collect();
+        if results.iter().any(|z| z.note.iter().any(|n| n.contains("불러오는"))) || results.len() < slices.len() {
+            ui.ctx().request_repaint_after(std::time::Duration::from_millis(150));
+        }
+        let names = self.zone_names();
+        let stat = |v: &[f64]| quant::stats(v, 1.0).map(|s| (s.mean, s.sd, s.n));
+        let cur = self.views[vi].index;
+        let lv = |l: Option<u8>| l.map(|l| LEVELS[l as usize].to_string()).unwrap_or_else(|| "레벨 미지정".into());
+        match results.iter().find(|z| z.idx == cur) {
+            Some(z) => {
+                ui.label(RichText::new(format!("현재 영상 {}/{} · {}", cur + 1, n_img, lv(z.level))).color(Color32::from_rgb(170, 200, 230)));
+                for n in &z.note {
+                    ui.label(RichText::new(n).small().color(Color32::from_rgb(240, 200, 120)));
+                }
+                if !z.has_muscle {
+                    ui.label(RichText::new("근육 ROI 없음 → 띠 전체로 계산").small().weak());
+                }
+                let cats: Vec<String> = names.to_vec();
+                let pd: Vec<Vec<Option<(f64, f64, usize)>>> = (0..NZ).map(|i| vec![stat(&z.pdff[i])]).collect();
+                let r2: Vec<Vec<Option<(f64, f64, usize)>>> = (0..NZ).map(|i| vec![stat(&z.r2[i])]).collect();
+                bar_chart(ui, "PDFF (%) · 현재 영상", "%", &cats, &[("PDFF".into(), Color32::GRAY)], &pd, Some(&ZONE_COLORS));
+                bar_chart(ui, "R2* (1/s) · 현재 영상", "1/s", &cats, &[("R2*".into(), Color32::GRAY)], &r2, Some(&ZONE_COLORS));
+                let dropped: usize = z.dropped.iter().sum();
+                if dropped > 0 {
+                    ui.label(RichText::new(format!("R2* 가림으로 PDFF에서 뺀 픽셀 {dropped}개")).small().weak());
+                }
+            }
+            None => {
+                ui.label(RichText::new("현재 영상에는 척추뼈 ROI가 없습니다. 아래는 그린 슬라이스 전체 요약입니다.").small().weak());
+            }
+        }
+
+        // per level (pixels of all slices of that level pooled)
+        let mut by_level: std::collections::BTreeMap<u8, (Vec<Vec<f64>>, Vec<Vec<f64>>)> = Default::default();
+        for z in &results {
+            let e = by_level.entry(z.level.unwrap_or(u8::MAX)).or_insert_with(|| (vec![vec![]; NZ], vec![vec![]; NZ]));
+            for i in 0..NZ {
+                e.0[i].extend_from_slice(&z.pdff[i]);
+                e.1[i].extend_from_slice(&z.r2[i]);
+            }
+        }
+        let cats: Vec<String> = by_level.keys().map(|l| if *l == u8::MAX { "미지정".to_string() } else { LEVELS[*l as usize].to_string() }).collect();
+        let series: Vec<(String, Color32)> = names.iter().cloned().zip(ZONE_COLORS).collect();
+        let pd: Vec<Vec<Option<(f64, f64, usize)>>> = by_level.values().map(|(p, _)| p.iter().map(|v| stat(v)).collect()).collect();
+        let r2: Vec<Vec<Option<(f64, f64, usize)>>> = by_level.values().map(|(_, r)| r.iter().map(|v| stat(v)).collect()).collect();
+        ui.add_space(4.0);
+        ui.label(RichText::new(format!("레벨별 요약 (슬라이스 {}장의 픽셀을 합쳐 계산)", results.len())).strong());
+        bar_chart(ui, "레벨별 PDFF (%)", "%", &cats, &series, &pd, None);
+        bar_chart(ui, "레벨별 R2* (1/s)", "1/s", &cats, &series, &r2, None);
+
+        // per slice table
+        let mut jump: Option<usize> = None;
+        egui::CollapsingHeader::new(RichText::new("슬라이스별 수치 (PDFF % / R2* 1/s 평균)").strong()).default_open(true).show(ui, |ui| {
+            egui::ScrollArea::horizontal().id_salt("bone_table").show(ui, |ui| {
+                egui::Grid::new("bone_grid").striped(true).spacing([8.0, 3.0]).show(ui, |ui| {
+                    ui.label(RichText::new("영상").small().strong());
+                    ui.label(RichText::new("레벨").small().strong());
+                    for (i, n) in names.iter().enumerate() {
+                        ui.label(RichText::new(n).small().strong().color(ZONE_COLORS[i]));
+                    }
+                    ui.end_row();
+                    for z in &results {
+                        let txt = format!("{}{}", z.idx + 1, if z.idx == cur { " ◀" } else { "" });
+                        if ui.small_button(txt).on_hover_text("이 영상으로 이동").clicked() {
+                            jump = Some(z.idx);
+                        }
+                        ui.label(RichText::new(lv(z.level)).small().color(Role::Level.color()));
+                        for i in 0..NZ {
+                            let p = quant::stats(&z.pdff[i], 1.0).map(|s| format!("{:.1}", s.mean)).unwrap_or_else(|| "–".into());
+                            let r = quant::stats(&z.r2[i], 1.0).map(|s| format!("{:.0}", s.mean)).unwrap_or_else(|| "–".into());
+                            ui.label(RichText::new(format!("{p} / {r}")).small());
+                        }
+                        ui.end_row();
+                    }
+                });
+            });
+        });
+        if let Some(i) = jump {
+            self.views[vi].index = i;
+            self.active = vi;
+            self.sync_from(vi);
+        }
+
+        // export
+        let title = self.views[vi].title.clone();
+        let mut csv = String::from("\u{feff}series,slice,level,zone,pixels,area_mm2,pdff_mean,pdff_sd,pdff_median,r2star_mean,r2star_sd,r2star_median,pdff_pixels_removed_by_r2star\n");
+        let mut text = format!("{title}\nBone ROI · 가까운 띠 0–{:.0} mm, 바깥 띠 {:.0}–{:.0} mm{}\n", self.band_mm, self.band_mm, self.outer_mm, if self.r2_mask_on { format!(", R2*>{thr_txt} 1/s PDFF 제외") } else { String::new() });
+        let f = |v: Option<quant::Stats>| -> (String, String, String) {
+            v.map(|s| (format!("{:.2}", s.mean), format!("{:.2}", s.sd), format!("{:.2}", s.median))).unwrap_or_default()
+        };
+        for z in &results {
+            text += &format!("영상 {} · {}\n", z.idx + 1, lv(z.level));
+            for i in 0..NZ {
+                let (pm, ps, pmed) = f(quant::stats(&z.pdff[i], 1.0));
+                let (rm, rs, rmed) = f(quant::stats(&z.r2[i], 1.0));
+                let n = z.pdff[i].len().max(z.r2[i].len());
+                csv += &format!("\"{title}\",{},{},\"{}\",{n},{:.1},{pm},{ps},{pmed},{rm},{rs},{rmed},{}\n", z.idx + 1, lv(z.level), names[i], z.area_mm2[i], z.dropped[i]);
+                if !pm.is_empty() || !rm.is_empty() {
+                    text += &format!("  {}: PDFF {pm} ± {ps} %, R2* {rm} ± {rs} 1/s (n={n})\n", names[i]);
+                }
+            }
+        }
+        for (l, (p, r)) in &by_level {
+            let ls = if *l == u8::MAX { "레벨 미지정".to_string() } else { LEVELS[*l as usize].to_string() };
+            for i in 0..NZ {
+                let (pm, ps, pmed) = f(quant::stats(&p[i], 1.0));
+                let (rm, rs, rmed) = f(quant::stats(&r[i], 1.0));
+                csv += &format!("\"{title}\",all,{ls},\"{}\",{},,{pm},{ps},{pmed},{rm},{rs},{rmed},\n", names[i], p[i].len().max(r[i].len()));
+            }
+        }
+        ui.horizontal(|ui| {
+            if ui.button("📋 결과 복사").clicked() {
+                ui.ctx().copy_text(text.clone());
+                self.message = "Bone ROI 결과를 복사했습니다.".into();
+                audit("Bone ROI 결과 복사,,");
+            }
+            if ui.button("💾 CSV 저장...").clicked() {
+                if let Some(path) = rfd::FileDialog::new().set_file_name("bone-roi-결과.csv").add_filter("CSV", &["csv"]).save_file() {
+                    self.message = match std::fs::write(&path, &csv) {
+                        Ok(_) => format!("Bone ROI 결과를 저장했습니다: {}", path.display()),
+                        Err(e) => format!("저장하지 못했습니다: {e}"),
+                    };
+                    audit(&format!("Bone ROI 결과 저장,{},", path.display()));
+                }
+            }
+        });
+        ui.add_space(6.0);
+        ui.label(
+            RichText::new("자동 분류(레벨·Rt/Lt·앞/뒤)는 1차 추정입니다. 분석 패널의 ROI별 분류 칸에서 고칠 수 있습니다.")
+                .small()
+                .color(Color32::from_rgb(240, 200, 120)),
+        );
     }
 
     fn quant_panel(&mut self, ui: &mut egui::Ui) {
@@ -2422,33 +3489,119 @@ impl ViewerApp {
         ui.separator();
         ui.label(RichText::new("ROI 결과").strong());
         let akey: AKey = (key.clone(), fi as u32);
-        let rois: Vec<Vec<Pos2>> = self.annots.list(&akey).iter().filter_map(|x| annot::polygon_of(&x.shape)).collect();
+        let dims = (frame.width, frame.height);
+        let idx = self.views[a].index;
+        let anns: Vec<Ann> = self.annots.list(&akey).iter().filter(|x| annot::is_area(&x.shape) && x.tag.role != Role::Level).cloned().collect();
+        let rois: Vec<(Ann, Vec<Pos2>, EffTag)> = anns
+            .into_iter()
+            .map(|x| {
+                let pts = annot::roi_points(&x.shape, dims);
+                let e = self.effective_tag(a, idx, &x, dims);
+                (x, pts, e)
+            })
+            .collect();
         let mut report = String::new();
         if rois.is_empty() {
             ui.label("이 영상에 ROI가 없습니다. 아래 도구로 영역을 그리면 바로 값이 나옵니다.");
-            ui.horizontal(|ui| {
-                for t in [AnnTool::Ellipse, AnnTool::Rect, AnnTool::Freehand] {
-                    if ui.button(t.label()).clicked() {
-                        self.set_tool(Tool::Annot(t));
+        }
+        ui.horizontal_wrapped(|ui| {
+            for t in [AnnTool::Ellipse, AnnTool::Rect, AnnTool::Freehand] {
+                if ui.selectable_label(self.tool == Tool::Annot(t) && self.draw_role == Role::General, t.label()).clicked() {
+                    self.draw_role = Role::General;
+                    self.set_tool(Tool::Annot(t));
+                }
+            }
+            self.erase_controls(ui);
+        });
+        let spacing = img.pixel_spacing;
+        let roi_title = |i: usize, x: &Ann, e: &EffTag| -> String {
+            let t = e.text();
+            let role = if x.tag.role == Role::General { String::new() } else { format!(" {}", x.tag.role.name()) };
+            if t.is_empty() { format!("ROI {}{role}", i + 1) } else { format!("ROI {}{role} · {t}", i + 1) }
+        };
+
+        // --- summary: one row per ROI with its class, then graphs
+        let chart_metrics: Vec<Metric> = metrics
+            .iter()
+            .filter(|(m, name, _)| matches!(m, Metric::Own | Metric::MapOf(_)) && !self.metric_off.contains(&(kind, *name)))
+            .map(|(m, _, _)| *m)
+            .take(2)
+            .collect();
+        if !rois.is_empty() && !chart_metrics.is_empty() {
+            let vals: Vec<Vec<Option<quant::Stats>>> = rois.iter().map(|(_, pts, _)| chart_metrics.iter().map(|m| self.metric_stats(a, *m, pts, frame)).collect()).collect();
+            egui::Grid::new("roi_summary").striped(true).spacing([8.0, 3.0]).show(ui, |ui| {
+                ui.label(RichText::new("ROI").small().strong());
+                ui.label(RichText::new("분류").small().strong());
+                for m in &chart_metrics {
+                    ui.label(RichText::new(with_unit(&metric_short(kind, *m), metric_unit(kind, *m))).small().strong());
+                }
+                ui.end_row();
+                for (i, (x, _, e)) in rois.iter().enumerate() {
+                    ui.label(RichText::new(format!("ROI {}", i + 1)).color(x.tag.role.color()));
+                    let t = e.text();
+                    let auto = e.level.map(|l| !l.1).unwrap_or(false) || e.side.map(|l| !l.1).unwrap_or(false) || e.ap.map(|l| !l.1).unwrap_or(false);
+                    ui.label(RichText::new(if t.is_empty() { "–".into() } else { t }).small())
+                        .on_hover_text(if auto { "자동 분류 포함 (아래 ROI별 칸에서 고칠 수 있습니다)" } else { "직접 지정" });
+                    for s in &vals[i] {
+                        ui.label(match s {
+                            Some(s) => RichText::new(format!("{:.1} ± {:.1}", s.mean, s.sd)).strong(),
+                            None => RichText::new("–").weak(),
+                        });
                     }
+                    ui.end_row();
                 }
             });
+            let cats: Vec<String> = rois
+                .iter()
+                .enumerate()
+                .map(|(i, (_, _, e))| {
+                    let mut s = format!("{}", i + 1);
+                    if let Some((l, _)) = e.level {
+                        s += &format!(" {}", LEVELS[l as usize]);
+                    }
+                    if let Some((sd, _)) = e.side {
+                        if sd != Side::Mid {
+                            s += &format!(" {}", sd.name());
+                        }
+                    }
+                    if let Some((ap, _)) = e.ap {
+                        s += if ap == Ap::Anterior { " A" } else { " P" };
+                    }
+                    s
+                })
+                .collect();
+            let colors: Vec<Color32> = rois.iter().map(|(x, _, _)| x.tag.role.color()).collect();
+            for (mi, m) in chart_metrics.iter().enumerate() {
+                let v: Vec<Vec<Option<(f64, f64, usize)>>> = vals.iter().map(|r| vec![r[mi].map(|s| (s.mean, s.sd, s.n))]).collect();
+                let name = metric_short(kind, *m);
+                bar_chart(ui, &format!("{} · ROI별", with_unit(&name, metric_unit(kind, *m))), metric_unit(kind, *m), &cats, &[(name, annot::COLOR)], &v, Some(&colors));
+            }
         }
-        let spacing = img.pixel_spacing;
-        for (i, poly) in rois.iter().enumerate() {
-            let pts = quant::raster(poly, (frame.width, frame.height));
-            let area = annot::polygon_area(poly) * spacing.map(|(r, c)| r * c).unwrap_or(1.0);
+
+        // --- details per ROI (classification can be corrected here)
+        let mut tag_changes: Vec<(u64, RoiTag)> = Vec::new();
+        let mut roi_deletes: Vec<u64> = Vec::new();
+        for (i, (x, pts, e)) in rois.iter().enumerate() {
+            let area = annot::roi_area_px(&x.shape) * spacing.map(|(r, c)| r * c).unwrap_or(1.0);
             let area_txt = if spacing.is_some() { format!("{area:.1} mm²") } else { format!("{area:.0} 픽셀²") };
-            report += &format!("ROI {} (면적 {area_txt}, {} 픽셀)\n", i + 1, pts.len());
-            egui::CollapsingHeader::new(RichText::new(format!("ROI {} · 면적 {area_txt}", i + 1)).color(annot::COLOR))
-                .id_salt(("roi", i))
-                .default_open(true)
+            let title = roi_title(i, x, e);
+            report += &format!("{title} (면적 {area_txt}, {} 픽셀)\n", pts.len());
+            egui::CollapsingHeader::new(RichText::new(format!("{title} · 면적 {area_txt}")).color(x.tag.role.color()))
+                .id_salt(("roi", x.id))
+                .default_open(rois.len() == 1)
                 .show(ui, |ui| {
+                    let mut t = x.tag;
+                    if tag_editor(ui, x.id, &mut t, e) {
+                        tag_changes.push((x.id, t));
+                    }
+                    if ui.small_button("🗑 이 ROI 지우기").clicked() {
+                        roi_deletes.push(x.id);
+                    }
                     for (m, name, rec) in &metrics {
                         if self.metric_off.contains(&(kind, *name)) || (self.basic_only && is_derived(*m)) {
                             continue;
                         }
-                        let res = self.metric_value(a, *m, &pts, frame);
+                        let res = self.metric_value(a, *m, pts, frame);
                         ui.horizontal(|ui| {
                             ui.label(RichText::new(format!("{}{name}", if *rec { "★ " } else { "" })).small().color(Color32::from_rgb(170, 200, 230)));
                             category_tag(ui, *m);
@@ -2465,6 +3618,12 @@ impl ViewerApp {
                     }
                 });
         }
+        for (id, t) in tag_changes {
+            self.annots.set_tag(&akey, id, t);
+        }
+        for id in roi_deletes {
+            self.annots.delete(&akey, id);
+        }
         if !rois.is_empty() {
             ui.horizontal(|ui| {
                 if ui.button("📋 결과 복사").clicked() {
@@ -2479,16 +3638,25 @@ impl ViewerApp {
                 }
                 if ui.button("💾 CSV 저장...").clicked() {
                     if let Some(path) = rfd::FileDialog::new().set_file_name("roi-결과.csv").add_filter("CSV", &["csv"]).save_file() {
-                        let mut csv = String::from("\u{feff}series,image,roi,metric,category,value\n");
-                        for (i, poly) in rois.iter().enumerate() {
-                            let pts = quant::raster(poly, (frame.width, frame.height));
+                        let mut csv = String::from("\u{feff}series,image,roi,role,level,side,ap,metric,category,value\n");
+                        for (i, (x, pts, e)) in rois.iter().enumerate() {
+                            let lvl = e.level.map(|l| LEVELS[l.0 as usize]).unwrap_or("");
+                            let side = e.side.map(|s| s.0.name()).unwrap_or("");
+                            let ap = e.ap.map(|s| s.0.name()).unwrap_or("");
                             for (m, name, _) in &metrics {
                                 if self.metric_off.contains(&(kind, *name)) || (self.basic_only && is_derived(*m)) {
                                     continue;
                                 }
-                                if let Ok(t) = self.metric_value(a, *m, &pts, frame) {
+                                if let Ok(t) = self.metric_value(a, *m, pts, frame) {
                                     let cat = if is_derived(*m) { "분석·연구용" } else { "기본 측정" };
-                                    csv += &format!("\"{}\",\"{}\",{},\"{name}\",\"{cat}\",\"{t}\"\n", self.views[a].title, key.label(), i + 1);
+                                    csv += &format!(
+                                        "\"{}\",\"{}\",{},{},{lvl},{side},{ap},\"{name}\",\"{cat}\",\"{}\"\n",
+                                        self.views[a].title,
+                                        key.label(),
+                                        i + 1,
+                                        x.tag.role.name(),
+                                        t.replace('"', "'")
+                                    );
                                 }
                             }
                         }
@@ -2912,6 +4080,187 @@ fn fmt_stats(st: &quant::Stats, unit: &str) -> String {
     )
 }
 
+fn centroid(pts: &[Pos2]) -> Pos2 {
+    let n = pts.len().max(1) as f32;
+    let s = pts.iter().fold(Vec2::ZERO, |s, p| s + p.to_vec2());
+    (s / n).to_pos2()
+}
+
+/// Short name of a metric for table headers and graphs.
+fn metric_short(kind: MapKind, m: Metric) -> String {
+    let k = match m {
+        Metric::MapOf(k) => k,
+        _ => kind,
+    };
+    let l = k.value_label();
+    if l.is_empty() { "신호".into() } else { l.to_string() }
+}
+
+fn with_unit(name: &str, unit: &str) -> String {
+    if unit.is_empty() { name.to_string() } else { format!("{name} ({unit})") }
+}
+
+fn metric_unit(kind: MapKind, m: Metric) -> &'static str {
+    match m {
+        Metric::MapOf(k) => k.unit(),
+        _ => kind.unit(),
+    }
+}
+
+/// Grouped bar chart: `cats` along the bottom, one bar per entry of `series` in each group,
+/// mean with a ±SD whisker; `vals[cat][series] = (mean, sd, n)`. `cat_colors` colours bars by
+/// category instead of by series. Hover a bar for its numbers.
+fn bar_chart(
+    ui: &mut egui::Ui,
+    title: &str,
+    unit: &str,
+    cats: &[String],
+    series: &[(String, Color32)],
+    vals: &[Vec<Option<(f64, f64, usize)>>],
+    cat_colors: Option<&[Color32]>,
+) {
+    ui.label(RichText::new(title).strong().small());
+    let all: Vec<(f64, f64, usize)> = vals.iter().flatten().flatten().copied().collect();
+    if all.is_empty() {
+        ui.label(RichText::new("값 없음 (같은 위치의 영상이 없거나 불러오는 중)").weak().small());
+        return;
+    }
+    // axis from 0 (or the lowest negative mean) to a round number above the highest whisker
+    let (mut lo, mut hi) = (0.0f64, 0.0f64);
+    for (m, s, _) in &all {
+        lo = lo.min(*m);
+        hi = hi.max(m + s);
+    }
+    if hi - lo < 1e-9 {
+        hi = lo + 1.0;
+    }
+    let raw = (hi - lo) / 4.0;
+    let mag = 10f64.powf(raw.log10().floor());
+    let step = [1.0, 2.0, 2.5, 5.0, 10.0].iter().map(|k| k * mag).find(|s| *s >= raw).unwrap_or(10.0 * mag);
+    hi = (hi / step).ceil() * step;
+    lo = (lo / step).floor() * step;
+    let nticks = ((hi - lo) / step).round().max(1.0) as usize;
+    let width = ui.available_width().max(200.0);
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(width, 160.0), Sense::hover());
+    let p = ui.painter_at(rect);
+    let plot = Rect::from_min_max(rect.min + Vec2::new(40.0, 8.0), rect.max - Vec2::new(4.0, 30.0));
+    let ymap = |v: f64| plot.bottom() - ((v.clamp(lo, hi) - lo) / (hi - lo)) as f32 * plot.height();
+    let fg = ui.visuals().text_color();
+    let weak = ui.visuals().weak_text_color();
+    for t in 0..=nticks {
+        let v = lo + step * t as f64;
+        let y = ymap(v);
+        p.line_segment([Pos2::new(plot.left(), y), Pos2::new(plot.right(), y)], Stroke::new(0.5_f32, Color32::from_gray(60)));
+        let txt = if step < 1.0 { format!("{v:.1}") } else { format!("{v:.0}") };
+        p.text(Pos2::new(plot.left() - 4.0, y), Align2::RIGHT_CENTER, txt, FontId::proportional(10.0), weak);
+    }
+    p.text(rect.left_top(), Align2::LEFT_TOP, unit, FontId::proportional(10.0), weak);
+    let base = ymap(0.0);
+    p.line_segment([Pos2::new(plot.left(), base), Pos2::new(plot.right(), base)], Stroke::new(1.0_f32, Color32::from_gray(110)));
+    let nc = cats.len().max(1);
+    let gw = plot.width() / nc as f32;
+    let ns = series.len().max(1);
+    let bw = (gw * 0.82 / ns as f32).min(34.0);
+    let hover = resp.hover_pos();
+    let mut tip: Option<String> = None;
+    for (ci, cat) in cats.iter().enumerate() {
+        let gx = plot.left() + gw * (ci as f32 + 0.5);
+        let x0 = gx - bw * ns as f32 / 2.0;
+        for (si, (name, scol)) in series.iter().enumerate() {
+            let Some(Some((m, s, n))) = vals.get(ci).and_then(|r| r.get(si)).copied() else { continue };
+            let col = cat_colors.and_then(|c| c.get(ci)).copied().unwrap_or(*scol);
+            let bx = x0 + bw * si as f32;
+            let bar = Rect::from_two_pos(Pos2::new(bx + 1.0, base), Pos2::new(bx + bw - 1.0, ymap(m)));
+            p.rect_filled(bar, 1.0, col);
+            let cx = bx + bw / 2.0;
+            let (y1, y2) = (ymap(m - s), ymap(m + s));
+            p.line_segment([Pos2::new(cx, y1), Pos2::new(cx, y2)], Stroke::new(1.0_f32, fg));
+            p.line_segment([Pos2::new(cx - 3.0, y2), Pos2::new(cx + 3.0, y2)], Stroke::new(1.0_f32, fg));
+            if bw >= 20.0 {
+                let txt = if m.abs() < 10.0 { format!("{m:.1}") } else { format!("{m:.0}") };
+                p.text(Pos2::new(cx, y2.min(bar.top()) - 2.0), Align2::CENTER_BOTTOM, txt, FontId::proportional(9.5), fg);
+            }
+            if let Some(h) = hover {
+                if h.x >= bx && h.x < bx + bw && h.y >= plot.top() && h.y <= plot.bottom() {
+                    tip = Some(format!("{cat} · {name}\n평균 {m:.1} ± {s:.1} {unit}  (n={n})"));
+                }
+            }
+        }
+        // category label, wrapped onto two lines if long
+        let label = if cat.chars().count() > 6 && gw < 70.0 { cat.replacen(' ', "\n", 1) } else { cat.clone() };
+        p.text(Pos2::new(gx, plot.bottom() + 3.0), Align2::CENTER_TOP, label, FontId::proportional(10.0), fg);
+    }
+    if let Some(t) = tip {
+        resp.on_hover_text(t);
+    }
+    if series.len() > 1 {
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing.x = 4.0;
+            for (name, col) in series {
+                let (r, _) = ui.allocate_exact_size(Vec2::splat(10.0), Sense::hover());
+                ui.painter().rect_filled(r, 2.0, *col);
+                ui.label(RichText::new(name).small());
+            }
+        });
+    }
+    ui.add_space(4.0);
+}
+
+/// Combo boxes to set an ROI's role, level, side and anterior/posterior by hand ("자동" = automatic).
+fn tag_editor(ui: &mut egui::Ui, salt: u64, tag: &mut RoiTag, e: &EffTag) -> bool {
+    let before = *tag;
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing.x = 4.0;
+        egui::ComboBox::from_id_salt(("role", salt)).width(76.0).selected_text(RichText::new(tag.role.name()).color(tag.role.color())).show_ui(ui, |ui| {
+            for r in [Role::General, Role::Vertebra, Role::Muscle, Role::Level] {
+                ui.selectable_value(&mut tag.role, r, RichText::new(r.name()).color(r.color()));
+            }
+        });
+        let auto_l = e.level.map(|x| LEVELS[x.0 as usize]).unwrap_or("?");
+        egui::ComboBox::from_id_salt(("lvl", salt))
+            .width(70.0)
+            .selected_text(match tag.level {
+                Some(l) => LEVELS[l as usize].to_string(),
+                None => format!("자동 {auto_l}"),
+            })
+            .show_ui(ui, |ui| {
+                ui.selectable_value(&mut tag.level, None, "자동 (레벨 박스)");
+                for (i, n) in LEVELS.iter().enumerate() {
+                    ui.selectable_value(&mut tag.level, Some(i as u8), *n);
+                }
+            });
+        if tag.role != Role::Level {
+            let auto_s = e.side.map(|x| x.0.name()).unwrap_or("?");
+            egui::ComboBox::from_id_salt(("side", salt))
+                .width(66.0)
+                .selected_text(match tag.side {
+                    Some(s) => s.name().to_string(),
+                    None => format!("자동 {auto_s}"),
+                })
+                .show_ui(ui, |ui| {
+                    ui.selectable_value(&mut tag.side, None, "자동 (뼈 중심 기준)");
+                    for s in [Side::Rt, Side::Lt, Side::Mid] {
+                        ui.selectable_value(&mut tag.side, Some(s), s.name());
+                    }
+                });
+            let auto_a = e.ap.map(|x| x.0.name()).unwrap_or("?");
+            egui::ComboBox::from_id_salt(("ap", salt))
+                .width(96.0)
+                .selected_text(match tag.ap {
+                    Some(a) => a.name().to_string(),
+                    None => format!("자동 {auto_a}"),
+                })
+                .show_ui(ui, |ui| {
+                    ui.selectable_value(&mut tag.ap, None, "자동 (뼈 중심 기준)");
+                    for a in [Ap::Anterior, Ap::Posterior] {
+                        ui.selectable_value(&mut tag.ap, Some(a), a.name());
+                    }
+                });
+        }
+    });
+    *tag != before
+}
+
 fn screenshot_mode_off(app: &ViewerApp) -> bool {
     app.screenshot.is_none()
 }
@@ -2961,7 +4310,7 @@ impl eframe::App for ViewerApp {
         if let Some(path) = self.screenshot.clone() {
             ctx.request_repaint();
             // wait for folders given on the command line to be read and shown
-            let busy = self.lib.scanning > 0 || !self.pick.is_empty() || self.test_roi;
+            let busy = self.lib.scanning > 0 || !self.pick.is_empty() || self.test_roi || self.test_bone;
             if busy {
                 self.shot_ready_at = self.frame_count + 90;
             }
@@ -3062,6 +4411,9 @@ impl eframe::App for ViewerApp {
                 }
             }
         }
+        if self.test_bone && self.pick.is_empty() && self.lib.scanning == 0 {
+            self.place_test_bone();
+        }
         self.keyboard(ctx);
 
         egui::TopBottomPanel::top("menubar").show(ctx, |ui| {
@@ -3106,6 +4458,14 @@ impl eframe::App for ViewerApp {
             });
         }
 
+        // shown first so it sits at the far right, to the right of the analysis panel
+        if self.show_bone && self.analysis() {
+            egui::SidePanel::right("bone").resizable(true).default_width(390.0).min_width(280.0).show(ctx, |ui| {
+                egui::ScrollArea::vertical().id_salt("bone_scroll").auto_shrink([false, false]).show(ui, |ui| {
+                    self.bone_panel(ui);
+                });
+            });
+        }
         if self.show_quant && self.analysis() {
             egui::SidePanel::right("quant").resizable(true).default_width(330.0).min_width(260.0).show(ctx, |ui| {
                 egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
