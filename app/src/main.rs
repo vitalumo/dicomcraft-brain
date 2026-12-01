@@ -45,6 +45,7 @@ fn main() {
     let mut test_hema = false;
     let mut test_auto = false;
     let mut test_multi = 0u8;
+    let mut test_3d = false;
     let mut start_tab: Option<u8> = None;
     let mut r2_mask = false;
     let mut i = 0;
@@ -68,6 +69,7 @@ fn main() {
             "--test-bone" => test_bone = true,
             "--test-hema" => test_hema = true,
             "--test-auto" => test_auto = true,
+            "--test-3d" => test_3d = true,
             "--test-multi" => test_multi = 1,
             "--test-multi-auto" => test_multi = 2,
             "--test-multi-series" => test_multi = 3,
@@ -129,6 +131,7 @@ fn main() {
             app.test_hema = test_hema;
             app.test_auto = test_auto;
             app.test_multi = test_multi;
+            app.test_3d = test_3d;
             app.start_tab = start_tab;
             if r2_mask {
                 app.r2_mask_on = true;

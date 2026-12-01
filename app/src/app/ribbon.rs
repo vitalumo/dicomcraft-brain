@@ -977,6 +977,22 @@ impl ViewerApp {
                 ui.label(RichText::new("—").weak());
             }
         });
+        group(ui, "3D", |ui| {
+            let ct = self.active_is_ct();
+            if big_ex(ui, "◆", "3D 보기", self.vol3d.open, ct, "고른 조직(기본: 뼈)의 표면을 3D로 돌려 봅니다. CT 시리즈에서 쓸 수 있습니다.").clicked() {
+                if self.vol3d.open {
+                    self.vol3d.open = false;
+                } else {
+                    let a = self.active;
+                    self.vol3d_open(a);
+                }
+            }
+            if !ct {
+                column(ui, |ui| {
+                    ui.label(RichText::new("CT 창을 선택").small().weak());
+                });
+            }
+        });
         if self.active_is_ct() {
             group(ui, "HU 경계", |ui| {
                 column(ui, |ui| {

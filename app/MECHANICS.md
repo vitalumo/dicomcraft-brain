@@ -309,3 +309,33 @@ All 191 decode in this viewer (`--scan "C:\PACSPLUS\PPW 5.1\Image"`).
   automatic drafts of the series. Checked on 00433774 AXL T1 (32 slices, IDEAL IQ 22 slices):
   20 slices drafted (166 ROIs), 8 of them muscle only, 12 skipped for lack of an IDEAL IQ slice.
 * Version 1.1.0 (ribbon, hematoma / tissue / multimodal analyses, Bone ROI rework, saved ROIs).
+
+## Slice-sync fix for mixed-direction series, 3-D tissue view (round 15)
+
+* **Sagittal and axial CT panes moved together** (Siemens study 00225917, "SAG iMAR" /
+  "Spine AXL2 iMAR"): these MPR series each contain one stray image of another direction (the SAG
+  series holds an axial reference image and the AXL series a sagittal one; Image Orientation
+  variants per series printed with pydicom). Position sync looked in the other pane's series for
+  "the nearest image parallel to the one I moved to", found that single stray image and jumped to
+  it. Rule now (`sync_target`, unit-tested): a pane follows only when the image it is *showing* is
+  parallel to the source image; then it goes to the nearest parallel plane. The "first / last
+  image of the series" reference lines are likewise taken among the images that face the same way
+  as the current one, and now obey their own on/off setting.
+* **3D 조직 보기** (CT·조직 분석 tab, `src/app/vol3d.rs`): surface of the chosen HU tissue classes
+  (default bone) of the CT series in the active pane, turned with the mouse.
+  * Memory: the volume is never held. The series is walked slice by slice (three reduced slices in
+    memory), keeping only surface voxels — selected voxels with a non-selected 6-neighbour — at
+    10 bytes each (position in 0.1 mm as i16 × 3 relative to the centre, normal i8 × 3 from the HU
+    gradient in patient space, class). Sampling grid ≈ 192 / 288 / 512 across (빠름 / 보통 / 정밀);
+    more than 3 000 000 points (30 MB) restarts one step coarser. Closing the window frees the
+    points and the texture. Built as a background job (≤ 25 ms per frame) with progress.
+  * Only the images that face the same way as the one shown are used, ordered along the normal
+    (so the stray reference image is ignored); positions come from each slice's DICOM geometry
+    (gantry tilt and oblique stacks are handled).
+  * 침대 제거 (default on): per slice only the largest connected non-air region (the body) is kept,
+    which drops the couch (it has bone-like HU) and anything else separated by air.
+  * Renderer: software, orthographic, yaw about the body axis + pitch, depth buffer, splats sized
+    by the sampling step, two-sided Lambert shading from the stored normals; re-rendered only when
+    the view changes, every second point while dragging a large cloud.
+  * Checked on 00225917 Spine AXL2 (270 slices, 844 × 512): spine, ribs and pelvis, 267 000
+    points ≈ 3 MB at 보통; without 침대 제거 the couch appeared as flat plates.

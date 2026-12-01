@@ -22,6 +22,7 @@ mod hema;
 mod multi;
 mod ribbon;
 mod tissue;
+mod vol3d;
 use hema::HemaMap;
 use multi::MultiMap;
 use tissue::TissueMap;
@@ -390,6 +391,9 @@ pub struct ViewerApp {
     multi_auto_radius_mm: f32,
     /// "whole series" auto-ROI in progress
     auto_job: Option<multi::AutoJob>,
+    /// 3-D view of chosen CT tissues
+    vol3d: vol3d::Vol3d,
+    pub test_3d: bool,
     pub test_multi: u8,
     /// `annots.rev` when the ROI file was last written (ROIs are kept between sessions)
     roi_saved_rev: u64,
@@ -534,6 +538,8 @@ impl ViewerApp {
             overlay_prev: (true, false, false),
             multi_auto_radius_mm: 85.0,
             auto_job: None,
+            vol3d: vol3d::Vol3d::default(),
+            test_3d: false,
             test_multi: 0,
             roi_saved_rev: 0,
         };
@@ -740,15 +746,8 @@ impl ViewerApp {
                     if !src_for.is_empty() && !v.frame_of_ref.is_empty() && v.frame_of_ref != src_for {
                         continue;
                     }
-                    let n = sg.normal();
-                    let target = sg.position_along(n);
-                    let best = v
-                        .geoms
-                        .iter()
-                        .enumerate()
-                        .filter_map(|(i, g)| g.filter(|g| g.parallel_to(&sg)).map(|g| (i, (g.position_along(n) - target).abs())))
-                        .min_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal));
-                    if let Some((i, _)) = best {
+                    let cur = v.geoms.get(v.index).copied().flatten();
+                    if let Some(i) = sync_target(&sg, cur.as_ref(), &v.geoms) {
                         v.index = i;
                     }
                 }
@@ -1762,10 +1761,14 @@ impl ViewerApp {
                 let ag = &self.views[a].geoms;
                 let cur = self.views[a].index;
                 let mut lines: Vec<(usize, Color32, f32)> = Vec::new();
-                if ag.len() > 1 {
+                // first / last image of the series, counting only images that face the same way as
+                // the current one (some series carry a stray reference image of another direction)
+                let cur_g = ag.get(cur).copied().flatten();
+                let same_dir: Vec<usize> = (0..ag.len()).filter(|i| matches!((ag[*i], cur_g), (Some(g), Some(c)) if g.parallel_to(&c))).collect();
+                if self.show_ref_bounds && same_dir.len() > 1 {
                     let dim = Color32::from_rgba_unmultiplied(90, 160, 255, 150);
-                    lines.push((0, dim, 1.0));
-                    lines.push((ag.len() - 1, dim, 1.0));
+                    lines.push((same_dir[0], dim, 1.0));
+                    lines.push((same_dir[same_dir.len() - 1], dim, 1.0));
                 }
                 lines.push((cur, Color32::from_rgb(255, 230, 60), 1.8));
                 for (gi, col, width) in lines {
@@ -4124,6 +4127,25 @@ fn pdff_heat(v: f64) -> Color32 {
     Color32::from_rgb(r.max(80), g.max(60), 70)
 }
 
+/// Which image of a pane (its image planes in `geoms`, now showing `current`) should follow a
+/// pane that moved to plane `src`: the nearest plane that is parallel to `src`, but only when the
+/// image the pane is showing is itself parallel to `src`. A series can contain a stray image of
+/// another direction (Siemens MPR series carry a reference image); without the second condition
+/// scrolling a sagittal pane would make an axial pane jump to that one image.
+fn sync_target(src: &Geom, current: Option<&Geom>, geoms: &[Option<Geom>]) -> Option<usize> {
+    if !current?.parallel_to(src) {
+        return None;
+    }
+    let n = src.normal();
+    let target = src.position_along(n);
+    geoms
+        .iter()
+        .enumerate()
+        .filter_map(|(i, g)| g.filter(|g| g.parallel_to(src)).map(|g| (i, (g.position_along(n) - target).abs())))
+        .min_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal))
+        .map(|x| x.0)
+}
+
 fn centroid(pts: &[Pos2]) -> Pos2 {
     let n = pts.len().max(1) as f32;
     let s = pts.iter().fold(Vec2::ZERO, |s, p| s + p.to_vec2());
@@ -4360,7 +4382,7 @@ impl eframe::App for ViewerApp {
         if let Some(path) = self.screenshot.clone() {
             ctx.request_repaint();
             // wait for folders given on the command line to be read and shown
-            let busy = self.lib.scanning > 0 || !self.pick.is_empty() || self.test_roi || self.test_bone || self.test_hema || self.test_auto || self.test_multi > 0 || self.auto_job.is_some();
+            let busy = self.lib.scanning > 0 || !self.pick.is_empty() || self.test_roi || self.test_bone || self.test_hema || self.test_auto || self.test_multi > 0 || self.auto_job.is_some() || self.test_3d || self.vol3d.busy();
             if busy {
                 self.shot_ready_at = self.frame_count + 90;
             }
@@ -4465,6 +4487,15 @@ impl eframe::App for ViewerApp {
             self.place_test_bone();
         }
         self.auto_job_step(ctx);
+        self.vol3d_step(ctx);
+        // checks: open the 3-D view on pane 1 once its series is shown
+        if self.test_3d && self.pick.is_empty() && self.lib.scanning == 0 && !self.lib.has_demo() {
+            self.test_3d = false;
+            self.select_tab(RibbonTab::Tissue);
+            self.show_tissue = false;
+            let a = self.active;
+            self.vol3d_open(a);
+        }
         // checks: 1 = multimodal overlay + panel, 2 = also the auto-ROI draft and the Bone ROI report,
         // 3 = the whole-series draft, then the Bone ROI report
         if self.test_multi > 0 && self.pick.is_empty() && self.lib.scanning == 0 && !self.lib.has_demo() {
@@ -4634,6 +4665,9 @@ impl eframe::App for ViewerApp {
         self.help_window(ctx);
         self.reg_window(ctx);
         if self.analysis() {
+            self.vol3d_window(ctx);
+        }
+        if self.analysis() {
             self.hema_table_window(ctx);
         }
 
@@ -4676,5 +4710,33 @@ impl eframe::App for ViewerApp {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn geom(row: [f64; 3], col: [f64; 3], ipp: [f64; 3]) -> Geom {
+        Geom { ipp, row, col, row_sp: 1.0, col_sp: 1.0, rows: 64, cols: 64 }
+    }
+    fn axial(z: f64) -> Geom {
+        geom([1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, z])
+    }
+    fn sagittal(x: f64) -> Geom {
+        geom([0.0, 1.0, 0.0], [0.0, 0.0, -1.0], [x, 0.0, 0.0])
+    }
+
+    /// An axial series that also holds one sagittal reference image (as Siemens MPR series do).
+    #[test]
+    fn a_stray_image_of_another_direction_does_not_drag_the_pane() {
+        let mut axl: Vec<Option<Geom>> = vec![Some(sagittal(3.0))];
+        axl.extend((0..10).map(|i| Some(axial(i as f64 * 5.0))));
+        // the axial pane shows an axial image; a sagittal pane scrolls: the axial pane stays
+        assert_eq!(sync_target(&sagittal(20.0), axl[4].as_ref(), &axl), None);
+        // another axial pane scrolls: follow to the nearest axial plane (z = 20 -> index 5)
+        assert_eq!(sync_target(&axial(21.0), axl[4].as_ref(), &axl), Some(5));
+        // no geometry for the shown image: stay
+        assert_eq!(sync_target(&axial(21.0), None, &axl), None);
     }
 }
