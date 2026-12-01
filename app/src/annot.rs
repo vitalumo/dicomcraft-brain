@@ -269,6 +269,8 @@ pub struct RoiTag {
     pub level: Option<u8>,
     pub side: Option<Side>,
     pub ap: Option<Ap>,
+    /// made by an automatic draft (replaced when the draft is run again)
+    pub auto: bool,
 }
 
 impl Shape {
@@ -363,6 +365,21 @@ impl Store {
         id
     }
 
+    /// Every image that has annotations (for saving).
+    pub fn images(&self) -> impl Iterator<Item = (&AKey, &Vec<Ann>)> {
+        self.map.iter()
+    }
+
+    /// Add annotations read from the saved file (no undo step: nothing was edited).
+    pub fn import(&mut self, k: AKey, items: Vec<(Shape, RoiTag)>) {
+        let v = self.map.entry(k).or_default();
+        for (shape, tag) in items {
+            self.next += 1;
+            v.push(Ann { id: self.next, shape, tag });
+        }
+        self.rev += 1;
+    }
+
     pub fn get(&self, k: &AKey, id: u64) -> Option<&Ann> {
         self.list(k).iter().find(|a| a.id == id)
     }
@@ -380,6 +397,23 @@ impl Store {
         if let Some(a) = self.map.get_mut(k).and_then(|v| v.iter_mut().find(|a| a.id == id)) {
             a.tag = tag;
         }
+    }
+
+    /// Replace the automatic-draft ROIs of image `k` by `items` in one undo step: ROIs for which
+    /// `drop_old` is true are removed, then the new ones are added. Returns how many were added.
+    pub fn replace_auto(&mut self, k: &AKey, drop_old: &dyn Fn(&Ann) -> bool, items: Vec<(Shape, RoiTag)>) -> usize {
+        self.snapshot(k);
+        let v = self.map.entry(k.clone()).or_default();
+        v.retain(|a| !drop_old(a));
+        let n = items.len();
+        for (shape, tag) in items {
+            self.next += 1;
+            v.push(Ann { id: self.next, shape, tag });
+        }
+        if matches!(&self.selected, Some((sk, _)) if sk == k) {
+            self.selected = None;
+        }
+        n
     }
 
     pub fn delete(&mut self, k: &AKey, id: u64) {
@@ -968,6 +1002,24 @@ mod tests {
         s.begin_edit(&k);
         assert!(s.erase(&k, Pos2::new(5.0, 5.0), 20.0, 20.0, (20, 20), None));
         assert!(s.list(&k).is_empty());
+        assert!(s.undo());
+        assert_eq!(s.list(&k).len(), 1);
+    }
+
+    #[test]
+    fn auto_draft_replaced_in_one_undo_step() {
+        let mut s = Store::default();
+        let k = key(0);
+        s.add(k.clone(), Shape::Rect(Pos2::new(0.0, 0.0), Pos2::new(4.0, 4.0))); // drawn by hand
+        let auto = RoiTag { auto: true, ..Default::default() };
+        let mk = |x: f32| (Shape::Rect(Pos2::new(x, 0.0), Pos2::new(x + 2.0, 2.0)), auto);
+        assert_eq!(s.replace_auto(&k, &|a| a.tag.auto, vec![mk(10.0), mk(20.0), mk(30.0)]), 3);
+        assert_eq!(s.list(&k).len(), 4);
+        // running the draft again replaces the three, keeps the hand-drawn one
+        s.replace_auto(&k, &|a| a.tag.auto, vec![mk(40.0)]);
+        assert_eq!(s.list(&k).len(), 2);
+        assert!(s.undo());
+        assert_eq!(s.list(&k).len(), 4);
         assert!(s.undo());
         assert_eq!(s.list(&k).len(), 1);
     }

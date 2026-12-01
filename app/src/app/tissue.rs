@@ -21,93 +21,35 @@ pub(super) struct TissueMap {
 }
 
 impl ViewerApp {
-    /// Multimodal draft: from the tissue map, propose an editable vertebra ROI (central fatty
-    /// marrow blob) and muscle ROIs (muscle components), so the user need not draw them by hand.
-    /// Deterministic, and only a starting draft to be checked and corrected.
-    pub(super) fn auto_segment(&mut self, vi: usize) {
+    /// Auto-ROI draft from the tissue map of the current image. MRI with a PDFF map uses the
+    /// multi-axis draft; CT takes the central bone blob as the vertebra and the muscle-HU pixels
+    /// near it as muscle (`multi::draft_rois`). A starting draft to check and correct.
+    pub(super) fn auto_segment(&mut self, vi: usize) -> bool {
+        let is_ct = self.views[vi].kind == MapKind::Ct || self.views[vi].modality == "CT";
+        if !is_ct {
+            return self.multi_auto_segment(vi);
+        }
         let m = match self.tissue_map(vi) {
             Ok(m) => m,
             Err(e) => {
                 self.message = format!("자동 ROI: {e}");
-                return;
+                return false;
             }
         };
-        let Some(key) = self.views[vi].current().cloned() else { return };
-        let (w, h) = (m.w as usize, m.h as usize);
-        let pixel_mm2 = m.pixel_mm2.max(1e-6);
-        let min_area = (80.0 / pixel_mm2).max(30.0) as usize; // ~0.8 cm²
-        let class = m.class.clone();
-        // connected components (4-neighbour) of pixels matching `is`
-        let cc = |is: &dyn Fn(usize) -> bool| -> Vec<Vec<usize>> {
-            let mut seen = vec![false; w * h];
-            let mut out = Vec::new();
-            let mut stack = Vec::new();
-            for start in 0..w * h {
-                if seen[start] || !is(start) {
-                    continue;
-                }
-                let mut comp = Vec::new();
-                stack.push(start);
-                seen[start] = true;
-                while let Some(i) = stack.pop() {
-                    comp.push(i);
-                    let (x, y) = (i % w, i / w);
-                    let mut nb = [usize::MAX; 4];
-                    if x > 0 {
-                        nb[0] = i - 1;
-                    }
-                    if x + 1 < w {
-                        nb[1] = i + 1;
-                    }
-                    if y > 0 {
-                        nb[2] = i - w;
-                    }
-                    if y + 1 < h {
-                        nb[3] = i + w;
-                    }
-                    for &j in &nb {
-                        if j != usize::MAX && !seen[j] && is(j) {
-                            seen[j] = true;
-                            stack.push(j);
-                        }
-                    }
-                }
-                out.push(comp);
-            }
-            out
-        };
+        let Some(key) = self.views[vi].current().cloned() else { return false };
         use crate::tissue::Tissue;
-        let to_pts = |comp: &[usize]| -> Vec<Pos2> { comp.iter().map(|i| Pos2::new((i % w) as f32 + 0.5, (i / w) as f32 + 0.5)).collect() };
-        let muscle = cc(&|i| Tissue::from_u8(class[i]) == Tissue::Muscle);
-        let fat = cc(&|i| Tissue::from_u8(class[i]) == Tissue::Fat);
-        let (cx, cy) = (w as f32 / 2.0, h as f32 / 2.0);
-        let mut added = 0;
-        // vertebra = the largest fatty (marrow) blob near the image centre
-        let central = fat
-            .iter()
-            .filter(|c| c.len() >= min_area)
-            .filter(|c| {
-                let p = super::centroid(&to_pts(c));
-                (p.x - cx).abs() < w as f32 * 0.22 && (p.y - cy).abs() < h as f32 * 0.32
-            })
-            .max_by_key(|c| c.len());
-        if let Some(c) = central {
-            self.annots.add_tagged(key.clone(), Shape::Mask(annot::Mask::from_points(&to_pts(c))), RoiTag { role: Role::Vertebra, ..Default::default() });
-            added += 1;
-        }
-        for c in &muscle {
-            if c.len() >= min_area {
-                self.annots.add_tagged(key.clone(), Shape::Mask(annot::Mask::from_points(&to_pts(c))), RoiTag { role: Role::Muscle, ..Default::default() });
-                added += 1;
-            }
-        }
-        self.annots.selected = None;
-        self.message = if added == 0 {
-            "자동 ROI: 뚜렷한 근육·척추뼈 영역을 찾지 못했습니다. PDFF 기준이나 영상을 확인하세요.".into()
-        } else {
-            format!("자동 ROI 초안 {added}개를 만들었습니다. 영상에서 검토·수정한 뒤 Bone ROI 결과를 보세요. (되돌리기: Ctrl+Z)")
-        };
-        audit(&format!("Multimodal 자동 ROI,{added},"));
+        let manual = self.manual_vertebra(&key, (m.w, m.h));
+        let draft = super::multi::draft_rois(
+            (m.w as usize, m.h as usize),
+            m.pixel_mm2,
+            self.multi_auto_radius_mm,
+            (4.0, 45.0),
+            &|i| Tissue::from_u8(m.class[i]) == Tissue::Bone,
+            None,
+            &|i| Tissue::from_u8(m.class[i]) == Tissue::Muscle,
+            manual,
+        );
+        self.apply_draft(&key, m.w as usize, draft, "CT 자동 ROI")
     }
 
     pub(super) fn active_is_ct(&self) -> bool {

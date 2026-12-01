@@ -19,6 +19,8 @@ DICOM 뷰어 사용 안내
  - 길이(L), 각도(G), 사각형(B), 타원(E), 자유 ROI(D), 글자(T), 선택(S)
  - Delete: 선택 항목 지우기 · Ctrl+Z: 되돌리기
  - 부분 지우기(X): ROI 위를 문질러 일부만 지웁니다 (지우개 크기 mm)
+ - 측정·ROI는 자동 저장됩니다. 같은 영상 파일을 다시 열면 그대로 보입니다
+   (파일 위치가 바뀌면 보이지 않습니다 · 저장 위치: %LOCALAPPDATA%\DicomViewer\rois.ron)
 
 [분석 모듈 (연구용)]
  - 지방분율(PDFF)·R2* 시리즈를 누르면 자동으로 컬러 맵이 나옵니다 (왼쪽 목록의 주황색 카드)
@@ -26,6 +28,9 @@ DICOM 뷰어 사용 안내
  - [보기] 탭에서 분석 모듈을 끌 수 있습니다
  - [Bone ROI]: 척추뼈·근육 ROI를 Axial에 그리면 뼈 주변 띠(앞/뒤)의 PDFF·R2*를 그래프로 봅니다
  - Sagittal에 레벨 박스(L1–L5)를 그려 두면 Axial ROI가 레벨·Rt/Lt·Anterior/Posterior로 자동 분류됩니다
+ - [Multimodal muscle]: 같은 위치의 PDFF·R2*·T1·T2를 함께 써서 근육·지방섞인근육·지방·부종·뼈를
+   자동으로 색칠하고, [자동 ROI]로 척추뼈·근육 ROI 초안을 만듭니다 (초안은 꼭 검토·수정하세요)
+ - [CT·조직 분석]: CT는 HU로, MRI는 PDFF로 조직을 색칠합니다 (켜고 끄기)
  - [Hematoma analysis]: T1·T2 영상을 고르면 같은 위치의 신호를 정상 근육과 비교해
    픽셀마다 출혈 시기(초급성·급성·초기/후기 아급성·만성)를 색으로 보여 줍니다 (참고용, 진단 아님)
 
@@ -35,3 +40,4 @@ DICOM 뷰어 사용 안내
 [문제가 생기면]
  - 오류 기록: %LOCALAPPDATA%\DicomViewer\error-log.txt
  - 접속 기록: %LOCALAPPDATA%\DicomViewer\audit-log.csv
+ - 저장된 측정·ROI: %LOCALAPPDATA%\DicomViewer\rois.ron (지우면 저장된 ROI가 모두 없어집니다)

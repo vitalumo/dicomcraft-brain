@@ -19,9 +19,11 @@ use crate::render;
 use crate::hematoma;
 
 mod hema;
+mod multi;
 mod ribbon;
 mod tissue;
 use hema::HemaMap;
+use multi::MultiMap;
 use tissue::TissueMap;
 use ribbon::{PanelCtx, RibbonTab};
 
@@ -199,6 +201,8 @@ struct View {
     hema_tex_sig: u64,
     tissue_tex: Option<TextureHandle>,
     tissue_tex_sig: u64,
+    multi_tex: Option<TextureHandle>,
+    multi_tex_sig: u64,
 }
 
 impl Default for View {
@@ -242,6 +246,8 @@ impl Default for View {
             hema_tex_sig: 0,
             tissue_tex: None,
             tissue_tex_sig: 0,
+            multi_tex: None,
+            multi_tex_sig: 0,
         }
     }
 }
@@ -370,6 +376,21 @@ pub struct ViewerApp {
     tissue_alpha: f32,
     tissue_hide: std::collections::HashSet<u8>,
     tissue_cache: RefCell<HashMap<AKey, (u64, Rc<TissueMap>)>>,
+    /// Multimodal muscle (PDFF + R2* + T1 + T2): panel, overlay, settings
+    show_multi: bool,
+    multi_overlay: bool,
+    multi_th: crate::multimodal::Thresholds,
+    multi_alpha: f32,
+    multi_conf_alpha: bool,
+    multi_hide: std::collections::HashSet<u8>,
+    multi_cache: RefCell<HashMap<AKey, (u64, Rc<MultiMap>)>>,
+    /// (hematoma, tissue, multimodal) overlay switches last frame: only one colour overlay at a time
+    overlay_prev: (bool, bool, bool),
+    /// automatic muscle ROIs are limited to this distance from the vertebra centre, mm
+    multi_auto_radius_mm: f32,
+    pub test_multi: u8,
+    /// `annots.rev` when the ROI file was last written (ROIs are kept between sessions)
+    roi_saved_rev: u64,
 }
 
 /// Band outlines around a vertebra ROI (image pixel coordinates).
@@ -501,6 +522,17 @@ impl ViewerApp {
             tissue_alpha: 0.5,
             tissue_hide: Default::default(),
             tissue_cache: RefCell::new(HashMap::new()),
+            show_multi: false,
+            multi_overlay: false,
+            multi_th: crate::multimodal::Thresholds::default(),
+            multi_alpha: 0.55,
+            multi_conf_alpha: true,
+            multi_hide: Default::default(),
+            multi_cache: RefCell::new(HashMap::new()),
+            overlay_prev: (true, false, false),
+            multi_auto_radius_mm: 85.0,
+            test_multi: 0,
+            roi_saved_rev: 0,
         };
         if screenshot_mode_off(&app) {
             if let Some(st) = cc.storage {
@@ -509,8 +541,32 @@ impl ViewerApp {
                 app.r2_mask_thr = eframe::get_value::<f64>(st, "r2_mask_thr").unwrap_or(0.0);
                 app.ribbon_tab = RibbonTab::from_u8(eframe::get_value::<u8>(st, "ribbon_tab").unwrap_or(0));
                 app.ribbon_collapsed = eframe::get_value::<bool>(st, "ribbon_collapsed").unwrap_or(false);
-                if app.ribbon_tab == RibbonTab::Hematoma {
-                    app.panel_ctx = PanelCtx::Hematoma;
+                // the right-hand panels follow the analysis tab that was open last time
+                match app.ribbon_tab {
+                    RibbonTab::Hematoma => app.panel_ctx = PanelCtx::Hematoma,
+                    RibbonTab::Multi => app.panel_ctx = PanelCtx::Multi,
+                    _ => {}
+                }
+            }
+        }
+        if screenshot_mode_off(&app) || crate::roi_file::test_path().is_some() {
+            // measurements and ROIs saved in earlier sessions
+            let path = crate::roi_file::default_path();
+            match crate::roi_file::load(&path) {
+                Ok(images) => {
+                    let n: usize = images.iter().map(|(_, a)| a.len()).sum();
+                    for (k, items) in images {
+                        app.annots.import(k, items);
+                    }
+                    app.roi_saved_rev = app.annots.rev;
+                    if n > 0 {
+                        app.message = format!("저장해 둔 측정·ROI {n}개를 불러왔습니다. 같은 영상을 열면 다시 보입니다.");
+                    }
+                }
+                Err(e) => {
+                    // keep the unreadable file aside instead of overwriting it
+                    let _ = std::fs::copy(&path, path.with_extension("damaged.ron"));
+                    app.message = format!("저장된 ROI 파일을 읽지 못했습니다 ({e}). 사본을 rois.damaged.ron 으로 남겼습니다.");
                 }
             }
         }
@@ -614,6 +670,7 @@ impl ViewerApp {
         self.zone_cache.borrow_mut().clear();
         self.hema_cache.borrow_mut().clear();
         self.tissue_cache.borrow_mut().clear();
+        self.multi_cache.borrow_mut().clear();
         for vi in 0..self.views.len() {
             let Some(uid) = self.views[vi].series_uid.clone() else { continue };
             match self.find_series(&uid) {
@@ -763,7 +820,9 @@ impl ViewerApp {
         self.lib.clear();
         self.dec.clear();
         self.thumbs.clear();
-        self.annots = Store::default();
+        // ROIs stay (they are kept between sessions and shown again when the files are reopened)
+        self.save_rois();
+        self.annots.selected = None;
         self.key_info.borrow_mut().clear();
         for v in &mut self.views {
             *v = View::default();
@@ -839,8 +898,33 @@ impl ViewerApp {
     }
 
     fn cmd_delete_all(&mut self) {
-        let n = self.annots.clear_all();
-        self.message = format!("모든 측정/주석 {n}개를 지웠습니다.");
+        // only the images that are open now: ROIs saved for other studies are left alone
+        let keys: Vec<AKey> = self.annots.images().map(|(k, _)| k.clone()).filter(|k| matches!(k.0, ImgKey::Demo(_)) || self.key_info(k).is_some()).collect();
+        let n = self.annots.clear_keys(&keys);
+        self.message = format!("열려 있는 영상의 측정/주석 {n}개를 지웠습니다. (되돌리기: Ctrl+Z)");
+    }
+
+    /// "Save now" in the file menu.
+    fn save_rois_now(&mut self) {
+        let path = crate::roi_file::default_path();
+        self.message = match crate::roi_file::save(&self.annots, &path) {
+            Ok(n) => {
+                self.roi_saved_rev = self.annots.rev;
+                format!("측정·ROI {n}개를 저장했습니다: {}", path.display())
+            }
+            Err(e) => format!("ROI를 저장하지 못했습니다: {e}"),
+        };
+    }
+
+    /// Write the ROIs to the data folder when something changed (not during the screenshot checks).
+    fn save_rois(&mut self) {
+        if (self.screenshot.is_some() && crate::roi_file::test_path().is_none()) || self.annots.rev == self.roi_saved_rev {
+            return;
+        }
+        match crate::roi_file::save(&self.annots, &crate::roi_file::default_path()) {
+            Ok(_) => self.roi_saved_rev = self.annots.rev,
+            Err(e) => self.message = format!("ROI를 저장하지 못했습니다: {e}"),
+        }
     }
 
     fn cmd_undo(&mut self) {
@@ -1433,6 +1517,11 @@ impl ViewerApp {
         if tissue_on {
             self.draw_tissue_overlay(ui, vi, rect);
         }
+        // not over a colour map (PDFF / R2* in colour): the two colour codes would mix
+        let multi_on = self.analysis() && self.multi_overlay && !color_mode && self.multi_available(vi);
+        if multi_on {
+            self.draw_multi_overlay(ui, vi, rect);
+        }
 
         // --- mouse interaction ---
         let range = (frame.max - frame.min).max(1.0) as f64;
@@ -1728,6 +1817,10 @@ impl ViewerApp {
                         if a.tag.role != Role::General {
                             labels.truncate(2);
                         }
+                        // automatic drafts come many at a time: one short line each
+                        if a.tag.auto {
+                            labels = vec![format!("자동 {}", a.tag.role.name())];
+                        }
                     }
                 }
                 annot::draw_with(&painter, &a.shape, self.annots.is_selected(&akey, a.id), a.tag.role.color(), &labels, &to_screen);
@@ -1888,9 +1981,9 @@ impl ViewerApp {
             })
         });
 
-        let hover_val = if hema_on || tissue_on {
+        let hover_val = if hema_on || tissue_on || multi_on {
             let ip = resp.hover_pos().and_then(|p| self.screen_to_image(vi, img_rect, p, frame.width, frame.height));
-            let extra = ip.and_then(|ip| if hema_on { self.hema_hover(vi, ip) } else { self.tissue_hover(vi, ip) });
+            let extra = ip.and_then(|ip| if multi_on { self.multi_hover(vi, ip) } else if hema_on { self.hema_hover(vi, ip) } else { self.tissue_hover(vi, ip) });
             match (hover_val, extra) {
                 (Some(a), Some(b)) => Some(format!("{a}
 {b}")),
@@ -2235,6 +2328,7 @@ impl ViewerApp {
                 }
                 let at = segs.iter().flat_map(|s| s.iter()).fold(segs[0][0], |m, p| if p.x + p.y > m.x + m.y { *p } else { m });
                 let text = match quant::stats(&vals, unit.scale) {
+                    _ if a.tag.auto => String::new(),
                     Some(st) => {
                         let head = if unit.label.is_empty() { "평균" } else { unit.label };
                         format!("연동 ROI {n} · {head} {}", unit.fmt(st.mean))
@@ -2999,7 +3093,7 @@ impl ViewerApp {
         let mut boxes: Vec<(AKey, u64, RoiTag, String)> = self
             .annots
             .iter()
-            .filter(|(_, a)| a.tag.role == Role::Level)
+            .filter(|(k, a)| a.tag.role == Role::Level && self.key_info(k).is_some())
             .map(|(k, a)| (k.clone(), a.id, a.tag, self.key_info(k).map(|i| format!("{} · {}번 영상", i.desc, i.index + 1)).unwrap_or_default()))
             .collect();
         boxes.sort_by_key(|b| (b.2.level.unwrap_or(99), b.1));
@@ -4005,7 +4099,7 @@ const REGULATORY_NOTES: &[(&str, &str)] = &[
     ),
     (
         "7. 분석 기능은 분리된 모듈입니다",
-        "컬러 맵, 정량 분석 패널, R2* 가림, 새로 계산하는 지표, 다른 시리즈 ROI 연동, Bone ROI, Hematoma analysis는 모두 '분석 모듈'에 들어 있습니다. 리본의 [보기] 탭에서 끄면 일반 PACS 뷰어(영상 표시·W/L·길이·각도·ROI 평균 등 기본 측정)로만 동작하고, 분석 모듈을 아예 빼고 만든 기본 뷰어판도 만들 수 있습니다. 인증·허가는 기본 뷰어를 대상으로 하고, 분석 모듈은 연구용 또는 별도 허가 대상으로 나누어 관리할 수 있습니다. 켜고 끈 기록은 접속 기록(audit-log)에 남습니다.",
+        "컬러 맵, 정량 분석 패널, R2* 가림, 새로 계산하는 지표, 다른 시리즈 ROI 연동, Bone ROI, Multimodal muscle(자동 ROI 포함), Hematoma analysis, CT·조직 분석은 모두 '분석 모듈'에 들어 있습니다. 리본의 [보기] 탭에서 끄면 일반 PACS 뷰어(영상 표시·W/L·길이·각도·ROI 평균 등 기본 측정)로만 동작하고, 분석 모듈을 아예 빼고 만든 기본 뷰어판도 만들 수 있습니다. 인증·허가는 기본 뷰어를 대상으로 하고, 분석 모듈은 연구용 또는 별도 허가 대상으로 나누어 관리할 수 있습니다. 켜고 끈 기록은 접속 기록(audit-log)에 남습니다.",
     ),
     (
         "6. 'PACS 인증'과 보험 관련 기준은 별개입니다",
@@ -4250,6 +4344,10 @@ impl eframe::App for ViewerApp {
             eframe::set_value(storage, "ribbon_tab", &self.ribbon_tab.to_u8());
             eframe::set_value(storage, "ribbon_collapsed", &self.ribbon_collapsed);
         }
+        // has its own rule for the screenshot checks
+        {
+            self.save_rois();
+        }
     }
 
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
@@ -4259,7 +4357,7 @@ impl eframe::App for ViewerApp {
         if let Some(path) = self.screenshot.clone() {
             ctx.request_repaint();
             // wait for folders given on the command line to be read and shown
-            let busy = self.lib.scanning > 0 || !self.pick.is_empty() || self.test_roi || self.test_bone || self.test_hema || self.test_auto;
+            let busy = self.lib.scanning > 0 || !self.pick.is_empty() || self.test_roi || self.test_bone || self.test_hema || self.test_auto || self.test_multi > 0;
             if busy {
                 self.shot_ready_at = self.frame_count + 90;
             }
@@ -4363,6 +4461,30 @@ impl eframe::App for ViewerApp {
         if self.test_bone && self.pick.is_empty() && self.lib.scanning == 0 {
             self.place_test_bone();
         }
+        // checks: 1 = multimodal overlay + panel, 2 = also the auto-ROI draft and the Bone ROI report
+        if self.test_multi > 0 && self.pick.is_empty() && self.lib.scanning == 0 && !self.lib.has_demo() {
+            let a = self.active;
+            if self.hema_t1.is_none() && self.hema_t2.is_none() {
+                self.hema_autopick();
+            }
+            self.multi_overlay = true;
+            if self.ribbon_tab != RibbonTab::Multi {
+                self.select_tab(RibbonTab::Multi);
+            }
+            match self.multi_map(a) {
+                Ok(m) if !m.pending => {
+                    if self.test_multi == 2 {
+                        self.multi_auto_segment(a);
+                        self.show_bone = true;
+                        self.show_quant = false;
+                        self.select_tab(RibbonTab::Muscle);
+                    }
+                    self.test_multi = 0;
+                }
+                _ => {}
+            }
+            ctx.request_repaint();
+        }
         if self.test_auto && self.pick.is_empty() && self.lib.scanning == 0 && !self.lib.has_demo() {
             let a = self.active;
             self.show_tissue = true;
@@ -4445,8 +4567,29 @@ impl eframe::App for ViewerApp {
         }
 
         // right-hand panels follow the analysis chosen in the ribbon (Muscle / Hematoma)
+        // only one colour overlay at a time: the one switched on last wins
+        let now = (self.hema_overlay, self.show_tissue, self.multi_overlay);
+        let prev = self.overlay_prev;
+        if now.2 && !prev.2 {
+            self.hema_overlay = false;
+            self.show_tissue = false;
+        } else if now.1 && !prev.1 {
+            self.hema_overlay = false;
+            self.multi_overlay = false;
+        } else if now.0 && !prev.0 {
+            self.show_tissue = false;
+            self.multi_overlay = false;
+        }
+        self.overlay_prev = (self.hema_overlay, self.show_tissue, self.multi_overlay);
         let muscle_ctx = self.panel_ctx == PanelCtx::Muscle;
-        if self.show_hema && self.analysis() && !muscle_ctx {
+        if self.show_multi && self.analysis() && self.panel_ctx == PanelCtx::Multi {
+            egui::SidePanel::right("multi").resizable(true).default_width(380.0).min_width(290.0).show(ctx, |ui| {
+                egui::ScrollArea::vertical().id_salt("multi_scroll").auto_shrink([false, false]).show(ui, |ui| {
+                    self.multi_panel(ui);
+                });
+            });
+        }
+        if self.show_hema && self.analysis() && self.panel_ctx == PanelCtx::Hematoma {
             egui::SidePanel::right("hema").resizable(true).default_width(380.0).min_width(290.0).show(ctx, |ui| {
                 egui::ScrollArea::vertical().id_salt("hema_scroll").auto_shrink([false, false]).show(ui, |ui| {
                     self.hema_panel(ui);

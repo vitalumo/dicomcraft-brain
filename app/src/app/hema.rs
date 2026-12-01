@@ -195,7 +195,7 @@ impl ViewerApp {
     }
 
     /// The image of series `uid` lying on plane `my` (parallel, ≤ `max_d` mm).
-    fn image_on_plane(&self, uid: &str, my: &Geom, my_for: &str, max_d: f64) -> Option<(AKey, Geom, f64)> {
+    pub(super) fn image_on_plane(&self, uid: &str, my: &Geom, my_for: &str, max_d: f64) -> Option<(AKey, Geom, f64)> {
         let s = self.lib.series(self.find_series(uid)?)?;
         let fr = s.frame_of_ref();
         if !fr.is_empty() && !my_for.is_empty() && fr != my_for {
@@ -217,7 +217,7 @@ impl ViewerApp {
         (d <= max_d).then(|| (stack[i].clone(), g, d))
     }
 
-    fn ready_frame(&self, k: &AKey) -> Result<(Arc<Image>, usize), String> {
+    pub(super) fn ready_frame(&self, k: &AKey) -> Result<(Arc<Image>, usize), String> {
         match self.dec.get(&k.0, false) {
             Entry::Ready(img) if !img.frames.is_empty() => {
                 let fi = (k.1 as usize).min(img.frames.len() - 1);

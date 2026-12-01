@@ -6,9 +6,11 @@ mod dicom_load;
 mod hematoma;
 mod tissue;
 mod library;
+mod multimodal;
 mod phantom;
 mod quant;
 mod render;
+mod roi_file;
 
 use std::path::PathBuf;
 
@@ -42,6 +44,7 @@ fn main() {
     let mut test_bone = false;
     let mut test_hema = false;
     let mut test_auto = false;
+    let mut test_multi = 0u8;
     let mut start_tab: Option<u8> = None;
     let mut r2_mask = false;
     let mut i = 0;
@@ -65,9 +68,11 @@ fn main() {
             "--test-bone" => test_bone = true,
             "--test-hema" => test_hema = true,
             "--test-auto" => test_auto = true,
+            "--test-multi" => test_multi = 1,
+            "--test-multi-auto" => test_multi = 2,
             "--tab" => {
                 // ribbon tab to open: home, measure, muscle, hema, view
-                start_tab = args.get(i + 1).and_then(|t| ["home", "measure", "muscle", "hema", "tissue", "view"].iter().position(|x| x == t)).map(|p| p as u8);
+                start_tab = args.get(i + 1).and_then(|t| ["home", "measure", "muscle", "hema", "tissue", "view", "multi"].iter().position(|x| x == t)).map(|p| p as u8);
                 i += 1;
             }
             "--r2-mask" => r2_mask = true,
@@ -122,6 +127,7 @@ fn main() {
             app.test_bone = test_bone;
             app.test_hema = test_hema;
             app.test_auto = test_auto;
+            app.test_multi = test_multi;
             app.start_tab = start_tab;
             if r2_mask {
                 app.r2_mask_on = true;

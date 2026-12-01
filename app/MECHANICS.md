@@ -253,3 +253,46 @@ All 191 decode in this viewer (`--scan "C:\PACSPLUS\PPW 5.1\Image"`).
   up — so the vertebra and muscle ROIs need not be drawn by hand. It is a starting draft to check
   and correct, not a final segmentation (CT HU separates tissues better than MRI). `--test-auto`
   on 00433774 made 18 draft ROIs (vertebra PDFF 83 %, paraspinal muscle 18–26 %).
+
+## Multimodal muscle, safer auto-ROI drafts and saved ROIs (round 13)
+
+* **Multimodal muscle** ribbon tab (`src/multimodal.rs` rules, `src/app/multi.rs` app side), added
+  beside the existing analyses without changing them (PDFF / Bone ROI / tissue / hematoma results
+  re-checked identical: Bone ROI 좌 61.7 % vs 우 71.7 %, hematoma "범위의 6 %").
+  * Four axes on the pane's pixel grid, matched by DICOM geometry: PDFF and R2* (IDEAL IQ, via
+    `sample_kind`), T1 and T2 signal (the series chosen for the hematoma analysis, ≤ 3 mm) as ratios
+    to a muscle-level reference = median inside the 기준 조직 ROI, else of the pixels PDFF marks as
+    lean (< 20 %), else of the whole slice. Any axis may be missing; PDFF is required.
+  * Rule (first match): R2* > 150 1/s × B0/1.5 and PDFF < 30 % → 뼈·광물질; T2 ratio > 1.6 and
+    PDFF < 15 % → 부종·액체; PDFF ≥ 50 % → 지방, 10–50 % → 지방섞인근육, < 10 % → 정상근육; PDFF says fat
+    but T1 is dark (< 0.8), or lean but T1 very bright (> 1.6) → 불확실. Each verdict carries a
+    confidence (more agreeing axes = higher); uncertain pixels can be drawn fainter. Estimated
+    defaults, adjustable; background = an anatomical signal below 6 % of its 99th percentile.
+  * Overlay only on anatomical panes (not over the PDFF / R2* colour maps); hematoma, tissue and
+    multimodal overlays are mutually exclusive (the one switched on last wins). Hover shows the four
+    values, class and confidence. Panel: axes used, muscle state (inside the muscle ROIs when there
+    are any — otherwise labelled as whole-slice soft tissue, which includes organs), class areas,
+    thresholds, copy / CSV.
+* **Auto-ROI draft** rewritten as one shared routine (`multi::draft_rois`, unit-tested) used by the
+  Multimodal tab and by the Muscle tab's "자동 ROI 초안" (CT: bone HU; MRI: multi-axis classes).
+  The first version took "the largest central fat blob" as the vertebra; on 00433774 (no marrow
+  signal at this level: sclerosis or metal) that was the whole surrounding fat, so the reported
+  "vertebra PDFF 83 %" was wrong. Now, in order: a hand-drawn vertebra ROI (kept, used as centre)
+  → a compact central marrow blob of 4–30 cm² that does not touch the image border → a compact
+  central region without signal (4–45 cm²) → no guess, with a message to draw the vertebra.
+  Muscle = muscle-class pixels within 85 mm (adjustable) of the vertebra centre, 3×3 majority
+  filter, ≥ 1 cm², largest eight. Drafts are tagged `auto`: running again replaces only the draft,
+  one undo step, short labels on the image. Still a draft: vessels and organs near the spine can be
+  included and must be corrected by hand.
+* **ROIs are kept between sessions** (`src/roi_file.rs`): all annotations of file-based images are
+  written to `%LOCALAPPDATA%\DicomViewer\rois.ron` (shapes + classification, pixel masks
+  run-length encoded; temp file + rename) when changed (eframe's periodic save, on exit, on
+  "모두 닫기", 파일 › "측정·ROI 지금 저장") and read at start; a damaged file is copied aside, not
+  overwritten. Images are identified by file path + frame, so moved files lose their ROIs.
+  "전체 지우기" now clears only the images that are open; "모두 닫기" no longer discards ROIs.
+  Not loaded or saved in the screenshot checks. `ron` was already in the build (eframe storage).
+* Other fixes found in the review: the "자동 ROI 초안" icon was a glyph missing from the fonts (shown
+  as a box); automatic drafts piled up on repeated clicks and needed one undo per ROI; the saved
+  ribbon tab did not restore its panel for the new tabs.
+* Checks: `--test-multi` (overlay + panel), `--test-multi-auto` (draft → Bone ROI report),
+  `--tab multi`; 20 unit tests.

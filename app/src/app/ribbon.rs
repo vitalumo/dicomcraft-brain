@@ -21,6 +21,8 @@ pub(super) enum RibbonTab {
     Hematoma,
     Tissue,
     View,
+    /// PDFF + R2* + T1 + T2 together (added last so stored tab numbers keep their meaning)
+    Multi,
 }
 
 impl RibbonTab {
@@ -31,6 +33,7 @@ impl RibbonTab {
             RibbonTab::Muscle => "Muscle analysis",
             RibbonTab::Hematoma => "Hematoma analysis",
             RibbonTab::Tissue => "CT·조직 분석",
+            RibbonTab::Multi => "Multimodal muscle",
             RibbonTab::View => "보기",
         }
     }
@@ -38,10 +41,10 @@ impl RibbonTab {
         self as u8
     }
     pub fn from_u8(v: u8) -> RibbonTab {
-        [RibbonTab::Home, RibbonTab::Measure, RibbonTab::Muscle, RibbonTab::Hematoma, RibbonTab::Tissue, RibbonTab::View].get(v as usize).copied().unwrap_or(RibbonTab::Home)
+        [RibbonTab::Home, RibbonTab::Measure, RibbonTab::Muscle, RibbonTab::Hematoma, RibbonTab::Tissue, RibbonTab::View, RibbonTab::Multi].get(v as usize).copied().unwrap_or(RibbonTab::Home)
     }
     fn is_analysis(self) -> bool {
-        matches!(self, RibbonTab::Muscle | RibbonTab::Hematoma | RibbonTab::Tissue)
+        matches!(self, RibbonTab::Muscle | RibbonTab::Hematoma | RibbonTab::Tissue | RibbonTab::Multi)
     }
 }
 
@@ -50,6 +53,7 @@ impl RibbonTab {
 pub(super) enum PanelCtx {
     Muscle,
     Hematoma,
+    Multi,
 }
 
 // ------------------------------------------------------------------------------------------
@@ -211,7 +215,7 @@ impl ViewerApp {
                 self.file_menu(ui, ctx);
             });
             ui.add_space(6.0);
-            let tabs: Vec<RibbonTab> = [RibbonTab::Home, RibbonTab::Measure, RibbonTab::Muscle, RibbonTab::Hematoma, RibbonTab::Tissue, RibbonTab::View]
+            let tabs: Vec<RibbonTab> = [RibbonTab::Home, RibbonTab::Measure, RibbonTab::Muscle, RibbonTab::Multi, RibbonTab::Hematoma, RibbonTab::Tissue, RibbonTab::View]
                 .into_iter()
                 .filter(|t| !t.is_analysis() || self.analysis())
                 .collect();
@@ -220,6 +224,7 @@ impl ViewerApp {
                 let r = match t {
                     RibbonTab::Muscle => r.on_hover_text("지방분율(PDFF)·R2*, 척추뼈·근육 ROI, Bone ROI"),
                     RibbonTab::Hematoma => r.on_hover_text("T1·T2로 출혈 시기를 픽셀마다 판정해 색으로 표시"),
+                    RibbonTab::Multi => r.on_hover_text("PDFF·R2*·T1·T2를 함께 써서 근육·지방·부종·뼈를 자동 분류하고 ROI 초안을 만듭니다"),
                     _ => r,
                 };
                 if r.double_clicked() {
@@ -262,6 +267,7 @@ impl ViewerApp {
                         RibbonTab::Muscle => self.ribbon_muscle(ui),
                         RibbonTab::Hematoma => self.ribbon_hema(ui),
                         RibbonTab::Tissue => self.ribbon_tissue(ui),
+                        RibbonTab::Multi => self.ribbon_multi(ui),
                         RibbonTab::View => self.ribbon_view(ui),
                     }
                 });
@@ -279,8 +285,17 @@ impl ViewerApp {
                     self.hema_autopick();
                 }
                 self.show_hema = true;
+                self.hema_overlay = true;
             }
             RibbonTab::Tissue => self.show_tissue = true,
+            RibbonTab::Multi => {
+                self.panel_ctx = PanelCtx::Multi;
+                if self.hema_t1.is_none() && self.hema_t2.is_none() {
+                    self.hema_autopick();
+                }
+                self.show_multi = true;
+                self.multi_overlay = true;
+            }
             _ => {}
         }
     }
@@ -327,6 +342,10 @@ impl ViewerApp {
         if ui.button("💾 문제 목록 보고서 저장...").clicked() {
             ui.close_menu();
             self.save_report();
+        }
+        if ui.button("💾 측정·ROI 지금 저장").on_hover_text("측정·ROI는 자동으로도 저장되어(약 30초마다, 끝낼 때) 같은 영상을 다시 열면 보입니다").clicked() {
+            ui.close_menu();
+            self.save_rois_now();
         }
         ui.separator();
         if ui.button("✖ 모두 닫기").clicked() {
@@ -573,7 +592,7 @@ impl ViewerApp {
     fn ribbon_muscle(&mut self, ui: &mut Ui) {
         group(ui, "자동 (T1·PDFF)", |ui| {
             let avail = self.tissue_available(self.active);
-            if big_ex(ui, "🪄", "자동 ROI\n초안", false, avail, "현재 영상에서 지방·근육을 분석해 척추뼈·근육 ROI 초안을 자동으로 만듭니다. 그린 뒤 검토·수정하세요 (되돌리기 Ctrl+Z).").clicked() {
+            if big_ex(ui, "✨", "자동 ROI\n초안", false, avail, "현재 영상에서 지방·근육을 분석해 척추뼈·근육 ROI 초안을 자동으로 만듭니다. 그린 뒤 검토·수정하세요 (되돌리기 Ctrl+Z).").clicked() {
                 let a = self.active;
                 self.auto_segment(a);
                 self.panel_ctx = PanelCtx::Muscle;
@@ -772,6 +791,138 @@ impl ViewerApp {
                     legend_row(ui, Class::Fluid);
                 }
             });
+        });
+    }
+
+    // --------------------------------------------------------------------------------------
+    // Multimodal muscle (PDFF + R2* + T1 + T2)
+    // --------------------------------------------------------------------------------------
+    fn ribbon_multi(&mut self, ui: &mut Ui) {
+        let vi = self.active;
+        let avail = self.multi_available(vi);
+        let map = if avail { self.multi_map(vi).ok() } else { None };
+        group(ui, "사용 축", |ui| {
+            // which of the four axes are available on this plane
+            for pair in [[0usize, 1], [2, 3]] {
+                column(ui, |ui| {
+                    for k in pair {
+                        let src = map.as_ref().and_then(|m| m.source[k].clone());
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 4.0;
+                            let (mark, col) = if src.is_some() { ("✔", Color32::from_rgb(120, 220, 140)) } else { ("–", ui.visuals().weak_text_color()) };
+                            ui.label(RichText::new(mark).color(col));
+                            let l = ui.label(RichText::new(super::multi::AXES[k]).strong());
+                            l.on_hover_text(src.unwrap_or_else(|| "이 위치에 해당 영상이 없습니다".into()));
+                        });
+                    }
+                });
+            }
+            let list = self.study_series();
+            column(ui, |ui| {
+                for which in [true, false] {
+                    let cur = if which { self.hema_t1.clone() } else { self.hema_t2.clone() };
+                    let name = cur.as_deref().map(|u| self.series_label(u)).unwrap_or_else(|| "고르지 않음".into());
+                    let r = small(ui, "", &format!("{} 영상 ▾", if which { "T1" } else { "T2" }), cur.is_some(), &name);
+                    let mut pick: Option<Option<String>> = None;
+                    dropdown(ui, if which { "mt1" } else { "mt2" }, r, |ui| {
+                        if ui.selectable_label(cur.is_none(), "쓰지 않음").clicked() {
+                            pick = Some(None);
+                        }
+                        for (u, l, _) in &list {
+                            if ui.selectable_label(cur.as_deref() == Some(u.as_str()), l).clicked() {
+                                pick = Some(Some(u.clone()));
+                            }
+                        }
+                    });
+                    if let Some(u) = pick {
+                        if which {
+                            self.hema_t1 = u;
+                        } else {
+                            self.hema_t2 = u;
+                        }
+                        close_popup(ui);
+                    }
+                }
+                if small(ui, "★", "T1·T2 자동 선택", false, "검사에서 T1·T2 시리즈를 이름과 방향으로 고릅니다").clicked() {
+                    self.hema_autopick();
+                }
+            });
+        });
+        group(ui, "표시", |ui| {
+            if big_ex(ui, "▦", "다축 색칠", self.multi_overlay, avail, "네 축을 함께 판정한 조직 색을 영상 위에 겹쳐 봅니다 (켜고 끄기)").clicked() {
+                self.multi_overlay = !self.multi_overlay;
+            }
+            column(ui, |ui| {
+                ui.add(egui::Slider::new(&mut self.multi_alpha, 0.15..=1.0).text("진하기").show_value(false));
+                ui.checkbox(&mut self.multi_conf_alpha, "불확실한 곳 흐리게").on_hover_text("축이 적거나 서로 맞지 않아 신뢰도가 낮은 픽셀을 옅게 그립니다");
+                if !avail {
+                    ui.label(RichText::new("같은 위치 PDFF 필요").small().color(Color32::from_rgb(240, 200, 120)));
+                }
+            });
+        });
+        group(ui, "자동", |ui| {
+            if big_ex(ui, "▣", "자동 ROI", false, avail, "이 영상에서 척추뼈·근육 ROI 초안을 자동으로 만듭니다 (다시 누르면 초안만 교체, 되돌리기 한 번)").clicked() {
+                self.multi_auto_segment(vi);
+            }
+            if big(ui, "📊", "Bone ROI\n리포트", false, "만든 ROI로 좌/우·거리별 근육 지방 리포트를 엽니다").clicked() {
+                self.show_bone = true;
+                self.panel_ctx = PanelCtx::Muscle;
+                self.ribbon_tab = RibbonTab::Muscle;
+            }
+        });
+        group(ui, "결과", |ui| {
+            if big(ui, "📋", "결과 패널", self.show_multi && self.panel_ctx == PanelCtx::Multi, "근육 상태 요약, 조직별 면적, 기준값").clicked() {
+                if self.panel_ctx == PanelCtx::Multi {
+                    self.show_multi = !self.show_multi;
+                } else {
+                    self.show_multi = true;
+                }
+                self.panel_ctx = PanelCtx::Multi;
+            }
+            if let Some(m) = &map {
+                column(ui, |ui| {
+                    let roi = m.roi.as_ref().filter(|r| r.total() > 0);
+                    match (m.fatty_share(), crate::quant::stats(&m.muscle_pdff, 1.0)) {
+                        _ if roi.is_some() => {
+                            let r = roi.unwrap();
+                            if let Some(st) = crate::quant::stats(&r.pdff, 1.0) {
+                                ui.label(RichText::new(format!("근육 ROI PDFF {:.1}%", st.mean)).strong());
+                            }
+                            ui.label(RichText::new(format!("지방·지방섞임 {:.0}%", r.fatty_share())).small());
+                        }
+                        (Some(share), Some(st)) => {
+                            ui.label(RichText::new(format!("연부조직 PDFF {:.1}%", st.mean)).strong());
+                            ui.label(RichText::new(format!("지방섞임 {share:.0}%")).small());
+                        }
+                        _ => {
+                            ui.label(RichText::new("근육 없음").small().weak());
+                        }
+                    }
+                    ui.label(RichText::new(format!("축 {} / 4", m.n_axes())).small().weak());
+                });
+            }
+        });
+        group(ui, "색 범례 (끄려면 클릭)", |ui| {
+            use crate::multimodal::Class as M;
+            for pair in [[M::Muscle, M::FattyMuscle], [M::Fat, M::Fluid], [M::Bone, M::Uncertain]] {
+                column(ui, |ui| {
+                    for c in pair {
+                        let hidden = self.multi_hide.contains(&(c as u8));
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 4.0;
+                            let (r, _) = ui.allocate_exact_size(Vec2::new(12.0, 12.0), Sense::hover());
+                            ui.painter().rect_filled(r, 2.0, if hidden { Color32::from_gray(60) } else { c.color() });
+                            if ui.selectable_label(!hidden, RichText::new(c.name()).small()).clicked() {
+                                if hidden {
+                                    self.multi_hide.remove(&(c as u8));
+                                } else {
+                                    self.multi_hide.insert(c as u8);
+                                }
+                            }
+                        });
+                    }
+                });
+            }
         });
     }
 
