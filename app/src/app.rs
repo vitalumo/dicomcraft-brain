@@ -4710,6 +4710,11 @@ impl eframe::App for ViewerApp {
                 }
             }
         }
+        // a background job started by a button this frame (3-D surface, whole-series auto-ROI)
+        // must get its next frame even if the mouse does not move
+        if self.auto_job.is_some() || self.vol3d.busy() {
+            ctx.request_repaint();
+        }
     }
 }
 
