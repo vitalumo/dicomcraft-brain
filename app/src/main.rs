@@ -5,6 +5,8 @@ mod app;
 mod dicom_load;
 mod hematoma;
 mod tissue;
+mod volprops;
+mod xray;
 mod library;
 mod multimodal;
 mod phantom;
@@ -46,6 +48,8 @@ fn main() {
     let mut test_auto = false;
     let mut test_multi = 0u8;
     let mut test_3d = false;
+    let mut test_xr = false;
+    let mut test_vr = false;
     let mut start_tab: Option<u8> = None;
     let mut r2_mask = false;
     let mut i = 0;
@@ -70,12 +74,14 @@ fn main() {
             "--test-hema" => test_hema = true,
             "--test-auto" => test_auto = true,
             "--test-3d" => test_3d = true,
+            "--test-xr" => test_xr = true,
+            "--test-vr" => test_vr = true,
             "--test-multi" => test_multi = 1,
             "--test-multi-auto" => test_multi = 2,
             "--test-multi-series" => test_multi = 3,
             "--tab" => {
                 // ribbon tab to open: home, measure, muscle, hema, view
-                start_tab = args.get(i + 1).and_then(|t| ["home", "measure", "muscle", "hema", "tissue", "view", "multi"].iter().position(|x| x == t)).map(|p| p as u8);
+                start_tab = args.get(i + 1).and_then(|t| ["home", "measure", "muscle", "hema", "tissue", "view", "multi", "xray"].iter().position(|x| x == t)).map(|p| p as u8);
                 i += 1;
             }
             "--r2-mask" => r2_mask = true,
@@ -132,6 +138,8 @@ fn main() {
             app.test_auto = test_auto;
             app.test_multi = test_multi;
             app.test_3d = test_3d;
+            app.test_xr = test_xr;
+            app.test_vr = test_vr;
             app.start_tab = start_tab;
             if r2_mask {
                 app.r2_mask_on = true;

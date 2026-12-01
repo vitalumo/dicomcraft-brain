@@ -57,7 +57,8 @@ struct SFile {
     images: Vec<SImage>,
 }
 
-const ROLES: [Role; 6] = [Role::General, Role::Vertebra, Role::Muscle, Role::Level, Role::Reference, Role::Hematoma];
+// new roles are appended so the numbers in files already saved keep their meaning
+const ROLES: [Role; 8] = [Role::General, Role::Vertebra, Role::Muscle, Role::Level, Role::Reference, Role::Hematoma, Role::FemoralHead, Role::Endplate];
 const SIDES: [Side; 3] = [Side::Rt, Side::Lt, Side::Mid];
 const APS: [Ap; 2] = [Ap::Anterior, Ap::Posterior];
 

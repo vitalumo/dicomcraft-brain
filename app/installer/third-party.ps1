@@ -135,6 +135,15 @@ if ($std['GCC-exception-3.1']) { [void]$rtFiles.Add(@{ name = 'libgcc: GPL-3.0 w
         special = $true
     })
 
+$slicer = Join-Path $PSScriptRoot 'licenses\3D-Slicer-License.txt'
+if (Test-Path $slicer) {
+    [void]$entries.Add(@{
+            pkg     = [pscustomobject]@{ name = '3D Slicer 볼륨 렌더링 프리셋 (CT 전달함수 수치)'; version = '5.8.1'; license = '3D Slicer License (BSD 계열)'; repository = 'https://github.com/Slicer/Slicer'; authors = @('The Brigham and Women''s Hospital, Inc. and the 3D Slicer contributors') }
+            files   = [System.Collections.ArrayList]@(@{ name = '3D Slicer License'; text = Read-Text $slicer })
+            special = $true
+        })
+}
+
 # --- texts shared by several entries go to the appendix ---
 # repeated Apache-2.0 texts inside the standard library notice are replaced by a reference too
 $apacheRe = '(?s)Apache License\s+Version 2\.0, January 2004.*?END OF TERMS AND CONDITIONS(\s*APPENDIX: How to apply the Apache License.*?limitations under the License\.)?'

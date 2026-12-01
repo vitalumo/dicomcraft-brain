@@ -203,6 +203,10 @@ pub enum Role {
     Reference,
     /// region the hematoma analysis is limited to
     Hematoma,
+    /// femoral head outlined on a radiograph (a circle is fitted to it)
+    FemoralHead,
+    /// a line along the S1 upper endplate on a lateral radiograph
+    Endplate,
 }
 
 impl Role {
@@ -214,6 +218,8 @@ impl Role {
             Role::Level => "레벨 박스",
             Role::Reference => "기준 조직",
             Role::Hematoma => "출혈 ROI",
+            Role::FemoralHead => "골두",
+            Role::Endplate => "S1 상연",
         }
     }
     pub fn color(self) -> Color32 {
@@ -224,6 +230,8 @@ impl Role {
             Role::Level => Color32::from_rgb(215, 130, 255),
             Role::Reference => Color32::from_rgb(225, 225, 225),
             Role::Hematoma => Color32::from_rgb(255, 95, 95),
+            Role::FemoralHead => Color32::from_rgb(90, 220, 255),
+            Role::Endplate => Color32::from_rgb(255, 120, 220),
         }
     }
 }

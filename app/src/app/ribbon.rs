@@ -23,6 +23,8 @@ pub(super) enum RibbonTab {
     View,
     /// PDFF + R2* + T1 + T2 together (added last so stored tab numbers keep their meaning)
     Multi,
+    /// standing spine radiographs (AP + lateral)
+    Xray,
 }
 
 impl RibbonTab {
@@ -34,6 +36,7 @@ impl RibbonTab {
             RibbonTab::Hematoma => "Hematoma analysis",
             RibbonTab::Tissue => "CT·조직 분석",
             RibbonTab::Multi => "Multimodal muscle",
+            RibbonTab::Xray => "Spine X-ray",
             RibbonTab::View => "보기",
         }
     }
@@ -41,10 +44,10 @@ impl RibbonTab {
         self as u8
     }
     pub fn from_u8(v: u8) -> RibbonTab {
-        [RibbonTab::Home, RibbonTab::Measure, RibbonTab::Muscle, RibbonTab::Hematoma, RibbonTab::Tissue, RibbonTab::View, RibbonTab::Multi].get(v as usize).copied().unwrap_or(RibbonTab::Home)
+        [RibbonTab::Home, RibbonTab::Measure, RibbonTab::Muscle, RibbonTab::Hematoma, RibbonTab::Tissue, RibbonTab::View, RibbonTab::Multi, RibbonTab::Xray].get(v as usize).copied().unwrap_or(RibbonTab::Home)
     }
     fn is_analysis(self) -> bool {
-        matches!(self, RibbonTab::Muscle | RibbonTab::Hematoma | RibbonTab::Tissue | RibbonTab::Multi)
+        matches!(self, RibbonTab::Muscle | RibbonTab::Hematoma | RibbonTab::Tissue | RibbonTab::Multi | RibbonTab::Xray)
     }
 }
 
@@ -54,6 +57,7 @@ pub(super) enum PanelCtx {
     Muscle,
     Hematoma,
     Multi,
+    Xray,
 }
 
 // ------------------------------------------------------------------------------------------
@@ -215,7 +219,7 @@ impl ViewerApp {
                 self.file_menu(ui, ctx);
             });
             ui.add_space(6.0);
-            let tabs: Vec<RibbonTab> = [RibbonTab::Home, RibbonTab::Measure, RibbonTab::Muscle, RibbonTab::Multi, RibbonTab::Hematoma, RibbonTab::Tissue, RibbonTab::View]
+            let tabs: Vec<RibbonTab> = [RibbonTab::Home, RibbonTab::Measure, RibbonTab::Muscle, RibbonTab::Multi, RibbonTab::Hematoma, RibbonTab::Tissue, RibbonTab::Xray, RibbonTab::View]
                 .into_iter()
                 .filter(|t| !t.is_analysis() || self.analysis())
                 .collect();
@@ -224,6 +228,7 @@ impl ViewerApp {
                 let r = match t {
                     RibbonTab::Muscle => r.on_hover_text("지방분율(PDFF)·R2*, 척추뼈·근육 ROI, Bone ROI"),
                     RibbonTab::Hematoma => r.on_hover_text("T1·T2로 출혈 시기를 픽셀마다 판정해 색으로 표시"),
+                    RibbonTab::Xray => r.on_hover_text("서서 찍은 AP·Lateral X-ray: 골두·척추체 측정, 골반 지표, 3D 모형"),
                     RibbonTab::Multi => r.on_hover_text("PDFF·R2*·T1·T2를 함께 써서 근육·지방·부종·뼈를 자동 분류하고 ROI 초안을 만듭니다"),
                     _ => r,
                 };
@@ -268,6 +273,7 @@ impl ViewerApp {
                         RibbonTab::Hematoma => self.ribbon_hema(ui),
                         RibbonTab::Tissue => self.ribbon_tissue(ui),
                         RibbonTab::Multi => self.ribbon_multi(ui),
+                        RibbonTab::Xray => self.ribbon_xray(ui),
                         RibbonTab::View => self.ribbon_view(ui),
                     }
                 });
@@ -288,6 +294,13 @@ impl ViewerApp {
                 self.hema_overlay = true;
             }
             RibbonTab::Tissue => self.show_tissue = true,
+            RibbonTab::Xray => {
+                self.panel_ctx = PanelCtx::Xray;
+                self.xr.show = true;
+                if self.xr.ap.is_none() || self.xr.lat.is_none() {
+                    self.xr_autopick();
+                }
+            }
             RibbonTab::Multi => {
                 self.panel_ctx = PanelCtx::Multi;
                 if self.hema_t1.is_none() && self.hema_t2.is_none() {
@@ -952,6 +965,53 @@ impl ViewerApp {
     // --------------------------------------------------------------------------------------
     // CT · 조직 분석
     // --------------------------------------------------------------------------------------
+    fn ribbon_xray(&mut self, ui: &mut Ui) {
+        group(ui, "영상", |ui| {
+            if big(ui, "🖼", "AP · Lateral\n나란히", false, "이 검사의 X-ray 두 장을 나란히 놓고 AP / Lateral을 태그로 구분합니다").clicked() {
+                self.xr_side_by_side();
+            }
+            column(ui, |ui| {
+                let cur = self.views[self.active].current().cloned();
+                if small(ui, "", "이 창 = AP", cur.is_some() && self.xr.ap == cur, "지금 고른 창의 영상을 AP로 씁니다").clicked() {
+                    self.xr.ap = cur.clone();
+                }
+                if small(ui, "", "이 창 = Lateral", cur.is_some() && self.xr.lat == cur, "지금 고른 창의 영상을 Lateral로 씁니다").clicked() {
+                    self.xr.lat = cur;
+                }
+            });
+        });
+        group(ui, "그리기", |ui| {
+            for (role, tool, icon, label, tip) in [
+                (Role::FemoralHead, AnnTool::Ellipse, "⭕", "골두 (원)", "골두 둘레에 맞춰 끌어 그립니다. 그린 모양에 원을 맞춰 중심과 지름을 구합니다."),
+                (Role::Vertebra, AnnTool::Freehand, "✏", "척추체", "척추체 둘레를 자유 ROI로 그립니다. AP와 Lateral에 같은 레벨로 그리면 3D 모형이 됩니다."),
+                (Role::Endplate, AnnTool::Line, "📏", "S1 상연", "Lateral에서 천골 윗면을 따라 선을 긋습니다 (PI·PT·SS)."),
+            ] {
+                let on = self.tool == Tool::Annot(tool) && self.draw_role == role;
+                if big(ui, icon, label, on, tip).clicked() {
+                    self.draw_role = role;
+                    self.set_tool(Tool::Annot(tool));
+                }
+            }
+            column(ui, |ui| {
+                ui.label(RichText::new("다음 레벨").small().weak());
+                egui::ComboBox::from_id_salt("xr_rb_level").width(56.0).selected_text(LEVELS[self.next_level as usize]).show_ui(ui, |ui| {
+                    for (i, n) in LEVELS.iter().enumerate() {
+                        ui.selectable_value(&mut self.next_level, i as u8, *n);
+                    }
+                });
+            });
+        });
+        group(ui, "결과", |ui| {
+            if big(ui, "📋", "결과 패널", self.xr.show && self.panel_ctx == PanelCtx::Xray, "촬영 방향 단서, 골반 지표, 척추 각도").clicked() {
+                self.xr.show = !(self.xr.show && self.panel_ctx == PanelCtx::Xray);
+                self.panel_ctx = PanelCtx::Xray;
+            }
+            if big(ui, "◆", "3D 모형", self.xr.model_open, "AP와 Lateral에 그린 척추체·골두로 입체 모형을 만듭니다").clicked() {
+                self.xr.model_open = !self.xr.model_open;
+            }
+        });
+    }
+
     fn ribbon_tissue(&mut self, ui: &mut Ui) {
         let vi = self.active;
         let avail = self.analysis() && self.tissue_available(vi);
@@ -979,7 +1039,15 @@ impl ViewerApp {
         });
         group(ui, "3D", |ui| {
             let ct = self.active_is_ct();
-            if big_ex(ui, "◆", "3D 보기", self.vol3d.open, ct, "고른 조직(기본: 뼈)의 표면을 3D로 돌려 봅니다. CT 시리즈에서 쓸 수 있습니다.").clicked() {
+            if big_ex(ui, "✨", "볼륨 3D\n(큰 화면)", self.volren.open, ct, "CT를 통째로 입체로 그립니다: 매끄러운 음영, 프리셋(뼈·혈관·근육…), 돌리기·확대·자르기. 그래픽 카드로 계산합니다.").clicked() {
+                if self.volren.open {
+                    self.volren_close(ui.ctx());
+                } else {
+                    let a = self.active;
+                    self.volren_open(a);
+                }
+            }
+            if big_ex(ui, "◆", "표면 3D", self.vol3d.open, ct, "고른 조직(기본: 뼈)의 표면만 작은 창에 그립니다. 그래픽 카드 없이도 동작합니다.").clicked() {
                 if self.vol3d.open {
                     self.vol3d.open = false;
                 } else {

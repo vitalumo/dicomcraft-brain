@@ -199,7 +199,7 @@ fn surface_of(
 }
 
 /// Centre the points and pack them.
-fn pack(pos: Vec<[f32; 3]>, nrm: Vec<[i8; 3]>, cls: Vec<u8>, step_mm: f32) -> Cloud {
+pub(super) fn pack(pos: Vec<[f32; 3]>, nrm: Vec<[i8; 3]>, cls: Vec<u8>, step_mm: f32) -> Cloud {
     let (mut lo, mut hi) = ([f32::MAX; 3], [f32::MIN; 3]);
     for p in &pos {
         for a in 0..3 {

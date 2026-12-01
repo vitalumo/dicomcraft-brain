@@ -23,6 +23,8 @@ mod multi;
 mod ribbon;
 mod tissue;
 mod vol3d;
+mod volren;
+mod xr;
 use hema::HemaMap;
 use multi::MultiMap;
 use tissue::TissueMap;
@@ -393,6 +395,12 @@ pub struct ViewerApp {
     auto_job: Option<multi::AutoJob>,
     /// 3-D view of chosen CT tissues
     vol3d: vol3d::Vol3d,
+    /// spine X-ray analysis (AP + lateral)
+    xr: xr::XrState,
+    pub test_xr: bool,
+    /// GPU volume rendering of a CT series (fills the image area)
+    volren: volren::VolRen,
+    pub test_vr: bool,
     pub test_3d: bool,
     pub test_multi: u8,
     /// `annots.rev` when the ROI file was last written (ROIs are kept between sessions)
@@ -539,6 +547,10 @@ impl ViewerApp {
             multi_auto_radius_mm: 85.0,
             auto_job: None,
             vol3d: vol3d::Vol3d::default(),
+            xr: xr::XrState::default(),
+            test_xr: false,
+            volren: volren::VolRen::default(),
+            test_vr: false,
             test_3d: false,
             test_multi: 0,
             roi_saved_rev: 0,
@@ -554,6 +566,11 @@ impl ViewerApp {
                 match app.ribbon_tab {
                     RibbonTab::Hematoma => app.panel_ctx = PanelCtx::Hematoma,
                     RibbonTab::Multi => app.panel_ctx = PanelCtx::Multi,
+                    RibbonTab::Xray => {
+                        app.panel_ctx = PanelCtx::Xray;
+                        app.xr.show = true;
+                        app.xr.pick_pending = true;
+                    }
                     _ => {}
                 }
             }
@@ -1717,7 +1734,7 @@ impl ViewerApp {
                             self.message = "각도: 세 번째 점을 클릭하세요 (Esc 취소)".into();
                         }
                         AnnTool::Line => {
-                            self.annots.add(akey.clone(), Shape::Line(a, b));
+                            self.add_roi(akey.clone(), Shape::Line(a, b));
                         }
                         AnnTool::Rect => {
                             self.add_roi(akey.clone(), Shape::Rect(a, b));
@@ -1803,6 +1820,8 @@ impl ViewerApp {
                     if a.tag.role == Role::Level {
                         let l = a.tag.level.map(|l| LEVELS[l as usize]).unwrap_or("?");
                         labels.insert(0, format!("레벨 {l}"));
+                    } else if a.tag.role == Role::FemoralHead {
+                        labels = vec![self.xr_head_label(&a.shape, img.pixel_spacing)];
                     } else if a.tag.role == Role::Reference {
                         labels = vec!["기준 조직".into()];
                     } else if a.tag.role == Role::Hematoma {
@@ -1827,6 +1846,10 @@ impl ViewerApp {
                         if a.tag.auto {
                             labels = vec![format!("자동 {}", a.tag.role.name())];
                         }
+                        // radiographs: pixel means say nothing, the level is what matters
+                        if self.panel_ctx == PanelCtx::Xray && a.tag.role == Role::Vertebra {
+                            labels = vec![format!("척추체 {}", a.tag.level.and_then(|l| LEVELS.get(l as usize).copied()).unwrap_or("?"))];
+                        }
                     }
                 }
                 annot::draw_with(&painter, &a.shape, self.annots.is_selected(&akey, a.id), a.tag.role.color(), &labels, &to_screen);
@@ -1842,6 +1865,9 @@ impl ViewerApp {
                 }
             }
             // Bone ROI: the near / far bands around the vertebra and the anterior / posterior split
+            if self.analysis() && self.panel_ctx == PanelCtx::Xray {
+                self.xr_draw(&painter, &akey, &to_screen);
+            }
             if self.show_bone && self.show_bands && self.analysis() {
                 self.draw_bands(&painter, vi, idx, &akey, dims, img.pixel_spacing, &to_screen);
             }
@@ -4278,7 +4304,7 @@ fn tag_editor(ui: &mut egui::Ui, salt: u64, tag: &mut RoiTag, e: &EffTag) -> boo
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing.x = 4.0;
         egui::ComboBox::from_id_salt(("role", salt)).width(76.0).selected_text(RichText::new(tag.role.name()).color(tag.role.color())).show_ui(ui, |ui| {
-            for r in [Role::General, Role::Vertebra, Role::Muscle, Role::Level, Role::Reference, Role::Hematoma] {
+            for r in [Role::General, Role::Vertebra, Role::Muscle, Role::Level, Role::Reference, Role::Hematoma, Role::FemoralHead] {
                 ui.selectable_value(&mut tag.role, r, RichText::new(r.name()).color(r.color()));
             }
         });
@@ -4382,7 +4408,7 @@ impl eframe::App for ViewerApp {
         if let Some(path) = self.screenshot.clone() {
             ctx.request_repaint();
             // wait for folders given on the command line to be read and shown
-            let busy = self.lib.scanning > 0 || !self.pick.is_empty() || self.test_roi || self.test_bone || self.test_hema || self.test_auto || self.test_multi > 0 || self.auto_job.is_some() || self.test_3d || self.vol3d.busy();
+            let busy = self.lib.scanning > 0 || !self.pick.is_empty() || self.test_roi || self.test_bone || self.test_hema || self.test_auto || self.test_multi > 0 || self.auto_job.is_some() || self.test_3d || self.vol3d.busy() || self.test_xr || self.xr.pick_pending || self.test_vr || self.volren.busy();
             if busy {
                 self.shot_ready_at = self.frame_count + 90;
             }
@@ -4488,6 +4514,22 @@ impl eframe::App for ViewerApp {
         }
         self.auto_job_step(ctx);
         self.vol3d_step(ctx);
+        self.volren_step(ctx);
+        if self.test_vr && self.pick.is_empty() && self.lib.scanning == 0 && !self.lib.has_demo() {
+            let a = self.active;
+            if self.views[a].last_dims.0 > 8 || self.views[a].geoms.iter().any(|g| g.is_some()) {
+                self.test_vr = false;
+                self.select_tab(RibbonTab::Tissue);
+                self.show_tissue = false;
+                if let Some(p) = std::env::var("DV_TEST_VR").ok().and_then(|s| s.parse::<usize>().ok()) {
+                    self.volren.preset = p.min(crate::volprops::PRESETS.len() - 1);
+                }
+                self.volren_open(a);
+            }
+        }
+        if self.test_xr && self.pick.is_empty() && self.lib.scanning == 0 && !self.lib.has_demo() && self.xr_test() {
+            self.test_xr = false;
+        }
         // checks: open the 3-D view on pane 1 once its series is shown
         if self.test_3d && self.pick.is_empty() && self.lib.scanning == 0 && !self.lib.has_demo() {
             self.test_3d = false;
@@ -4624,14 +4666,23 @@ impl eframe::App for ViewerApp {
         }
         self.overlay_prev = (self.hema_overlay, self.show_tissue, self.multi_overlay);
         let muscle_ctx = self.panel_ctx == PanelCtx::Muscle;
-        if self.show_multi && self.analysis() && self.panel_ctx == PanelCtx::Multi {
+        // the 3-D view takes the whole window width unless told otherwise
+        let side = !(self.volren.open && self.volren.wide);
+        if side && self.show_multi && self.analysis() && self.panel_ctx == PanelCtx::Multi {
             egui::SidePanel::right("multi").resizable(true).default_width(380.0).min_width(290.0).show(ctx, |ui| {
                 egui::ScrollArea::vertical().id_salt("multi_scroll").auto_shrink([false, false]).show(ui, |ui| {
                     self.multi_panel(ui);
                 });
             });
         }
-        if self.show_hema && self.analysis() && self.panel_ctx == PanelCtx::Hematoma {
+        if side && self.xr.show && self.analysis() && self.panel_ctx == PanelCtx::Xray {
+            egui::SidePanel::right("xray").resizable(true).default_width(400.0).min_width(300.0).show(ctx, |ui| {
+                egui::ScrollArea::vertical().id_salt("xr_scroll").auto_shrink([false, false]).show(ui, |ui| {
+                    self.xr_panel(ui);
+                });
+            });
+        }
+        if side && self.show_hema && self.analysis() && self.panel_ctx == PanelCtx::Hematoma {
             egui::SidePanel::right("hema").resizable(true).default_width(380.0).min_width(290.0).show(ctx, |ui| {
                 egui::ScrollArea::vertical().id_salt("hema_scroll").auto_shrink([false, false]).show(ui, |ui| {
                     self.hema_panel(ui);
@@ -4639,14 +4690,14 @@ impl eframe::App for ViewerApp {
             });
         }
         // shown first so it sits at the far right, to the right of the analysis panel
-        if self.show_bone && self.analysis() && muscle_ctx {
+        if side && self.show_bone && self.analysis() && muscle_ctx {
             egui::SidePanel::right("bone").resizable(true).default_width(390.0).min_width(280.0).show(ctx, |ui| {
                 egui::ScrollArea::vertical().id_salt("bone_scroll").auto_shrink([false, false]).show(ui, |ui| {
                     self.bone_panel(ui);
                 });
             });
         }
-        if self.show_quant && self.analysis() && muscle_ctx {
+        if side && self.show_quant && self.analysis() && muscle_ctx {
             egui::SidePanel::right("quant").resizable(true).default_width(330.0).min_width(260.0).show(ctx, |ui| {
                 egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
                     self.quant_panel(ui);
@@ -4654,9 +4705,11 @@ impl eframe::App for ViewerApp {
             });
         }
 
-        egui::SidePanel::left("series").resizable(true).default_width(260.0).show(ctx, |ui| {
-            self.series_panel(ui);
-        });
+        if side {
+            egui::SidePanel::left("series").resizable(true).default_width(260.0).show(ctx, |ui| {
+                self.series_panel(ui);
+            });
+        }
 
         if self.show_tags {
             self.tags_window(ctx);
@@ -4666,12 +4719,17 @@ impl eframe::App for ViewerApp {
         self.reg_window(ctx);
         if self.analysis() {
             self.vol3d_window(ctx);
+            self.xr_model_window(ctx);
         }
         if self.analysis() {
             self.hema_table_window(ctx);
         }
 
         egui::CentralPanel::default().frame(egui::Frame::none().fill(Color32::BLACK)).show(ctx, |ui| {
+            if self.volren.open && self.analysis() {
+                self.volren_ui(ui);
+                return;
+            }
             let full = ui.max_rect();
             let gap = 2.0;
             let cw = (full.width() - gap * (self.cols as f32 - 1.0)) / self.cols as f32;

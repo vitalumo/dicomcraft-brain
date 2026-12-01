@@ -339,3 +339,30 @@ All 191 decode in this viewer (`--scan "C:\PACSPLUS\PPW 5.1\Image"`).
     the view changes, every second point while dragging a large cloud.
   * Checked on 00225917 Spine AXL2 (270 slices, 844 × 512): spine, ribs and pelvis, 267 000
     points ≈ 3 MB at 보통; without 침대 제거 the couch appeared as flat plates.
+
+## Spine X-ray ribbon and GPU volume rendering (round 16)
+
+**Spine X-ray** (`src/xray.rs` rules + tests, `src/app/xr.rs` UI). The user outlines the femoral
+heads (a circle is least-squares fitted to the outline), vertebral bodies (free ROI with a level)
+and the S1 endplate (line) on a standing AP and lateral film. Reported: head diameters, which
+lateral head is on the tube side (the larger one), the ratio expected from the AP film
+(`1 + (D/R)_AP · r_tube / SID`, needs no calibration) and the pelvic rotation that would explain a
+smaller ratio, coronal pelvic obliquity, PI / PT / SS, vertebra tilt and size, Cobb-type angles,
+and a schematic 3-D model (oriented boxes + spheres) from bodies drawn with the same level on both
+films. Limits stated in the panel: equal heads cannot be named right/left from size alone; EOS
+(slot scanning) is not a cone beam, so the ratio reading is switched off for it; sizes are at the
+detector plane; axial rotation of a vertebra is not recoverable from two outlines.
+New roles `FemoralHead`, `Endplate` are appended to the saved-ROI role table. Checks: `--test-xr`
+with `DV_TEST_XR`.
+
+**Volume 3-D** (`src/app/volren.rs`, presets in `src/volprops.rs`). The CT series is a 16-bit-float
+3-D texture; a fragment shader ray-casts it (trilinear sampling, transfer-function lookup,
+gradient shading, front-to-back compositing with early termination, per-pixel jitter) — the method
+of 3D Slicer's Volume Rendering / VTK's GPU ray-cast mapper, re-implemented here; no Slicer or VTK
+code is linked. The transfer-function numbers are 3D Slicer's CT presets (`presets.xml`; regenerate
+with the script noted in `volprops.rs`) — the Slicer License is shipped in THIRD-PARTY.txt
+(`installer/licenses/3D-Slicer-License.txt`). Slices go to the card as they are read, so main memory never holds the volume
+(2 bytes per voxel of video memory, at most 120 M voxels, larger series reduced in-plane). Series
+with two images per position are reduced to one per position. The view replaces the image grid
+(side panels hidden by default, optional OS fullscreen). Needs OpenGL 3.3 / ES 3; otherwise a
+message points to the older point-cloud "표면 3D". Checks: `--test-vr` with `DV_TEST_VR=<preset>`.
