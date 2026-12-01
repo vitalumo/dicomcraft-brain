@@ -199,6 +199,10 @@ pub enum Role {
     Muscle,
     /// box drawn on a sagittal image marking one vertebral level
     Level,
+    /// normal tissue (e.g. muscle) the hematoma analysis compares T1 / T2 signal with
+    Reference,
+    /// region the hematoma analysis is limited to
+    Hematoma,
 }
 
 impl Role {
@@ -208,6 +212,8 @@ impl Role {
             Role::Vertebra => "척추뼈",
             Role::Muscle => "근육",
             Role::Level => "레벨 박스",
+            Role::Reference => "기준 조직",
+            Role::Hematoma => "출혈 ROI",
         }
     }
     pub fn color(self) -> Color32 {
@@ -216,6 +222,8 @@ impl Role {
             Role::Vertebra => Color32::from_rgb(255, 140, 70),
             Role::Muscle => Color32::from_rgb(110, 230, 120),
             Role::Level => Color32::from_rgb(215, 130, 255),
+            Role::Reference => Color32::from_rgb(225, 225, 225),
+            Role::Hematoma => Color32::from_rgb(255, 95, 95),
         }
     }
 }

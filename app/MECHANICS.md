@@ -176,3 +176,80 @@ All 191 decode in this viewer (`--scan "C:\PACSPLUS\PPW 5.1\Image"`).
 * Checked on 00433774 (GE 1.5 T): `--test-bone` places a vertebra, muscles, an erased muscle and a
   level box; FatFrac AXL / R2* AXL / Water and AXL T2 (1024²) + SAG T2 all gave L4 classification,
   zone values from the IDEAL IQ partners, and 503 PDFF pixels removed with R2* hiding on.
+
+## Ribbon, Muscle analysis and Hematoma analysis (round 11)
+
+* **Ribbon** (`src/app/ribbon.rs`) replaces the menu bar and tool bar, Office style: a blue 파일 tab
+  (the old File menu) and the tabs 홈 · 측정 · Muscle analysis · Hematoma analysis · 보기, each a
+  band of labelled groups (large buttons with icon over label, small buttons stacked three high,
+  drop-downs marked with a drawn triangle). Double-click a tab or press ⏶ to fold the band; the
+  chosen tab and fold state are saved. Every former menu / tool-bar command is in a tab. The two
+  analysis tabs exist only with the analysis module on; the right-hand panels follow the analysis
+  tab last used (Muscle: 정량 분석 + Bone ROI; Hematoma: its own panel).
+  Icons are limited to glyphs present in the proportional fonts (Ubuntu, Noto Emoji, egui icon
+  font, Malgun Gothic); glyphs only in the monospace Hack font (▾ ▴ ◉ ◧ ⇕ ↶) showed as boxes.
+* **Muscle analysis** = the existing PDFF / R2* panel (now titled "Muscle analysis"), Bone ROI,
+  vertebra / muscle / level-box ROIs, R2* hiding and the band settings, grouped in one tab.
+* **Hematoma analysis** (`src/hematoma.rs` rules, `src/app/hema.rs` app side):
+  * T1 and T2 series picked automatically from the descriptions (T1 / T2, maps and Dixon images
+    excluded, STIR / FLAIR / FLEX / fat-sat ranked lower, same direction as the active pane
+    preferred) or by hand; "나란히 보기" puts T1 left, T2 right on the same slice.
+  * Pairing: for the image in a pane, the other series' image on the same plane (parallel,
+    ≤ 3 mm, same frame of reference); every pixel centre mapped through patient coordinates.
+  * Signal ratio to a reference tissue: median inside the 기준 조직 ROI(s) (normal muscle, drawn on
+    either image), else the slice's foreground median (flagged). Background = below 5 % of the
+    99th percentile on either image. Optional 3×3 median filter (default on).
+  * Grades (estimated defaults, adjustable): T1 ≥ 1.25 high, 0.80–1.25 iso, 0.50–0.80 mildly low,
+    < 0.50 markedly low; T2 ≥ 1.25 high, 0.80–1.25 iso, < 0.80 low. Rule table: iso/mild-low +
+    high = hyperacute (< 24 h); iso/mild-low + low = acute (1–3 d); high + low = early subacute
+    (3–7 d); high + high = late subacute (1–4 wk); marked-low + low = chronic (> 4 wk);
+    marked-low + high = fluid / oedema / chronic cavity; T2 iso = indeterminate (iso/iso = normal).
+    Same input → same output (unit tests reproduce the stage chart).
+  * Fat (looks like late subacute): excluded where the same-plane PDFF (IDEAL IQ), or F/(W+F)
+    from Dixon water + fat, is above 30 % (adjustable). Tested on 00433774 (fatty paraspinal
+    muscle): 50 % left partly fatty muscle as "late subacute"; 30 % removed it.
+  * Range: the 출혈 ROI(s) (drawn on T1 or T2) or the whole slice. Result: stage colour map over
+    the T1 / T2 image (nearest-neighbour texture), per-pixel hover (T1 ×, T2 ×, grade, stage),
+    stacked bar, area / % per class, main stage with age; when stage patterns cover < 20 % of the
+    range (background excluded) the headline says so instead of giving an age. ROI labels on the
+    image show the main stage. Copy / CSV.
+  * Stage table window (기준표) with the rule thresholds and the check of the reference chart
+    (theneuroradiologist "Intracerebral hemorrhage: stages on MRI"): T1 / T2 / FLAIR patterns of all
+    five stages agree with Bradley (Radiology 1993) and Osborn; its time windows are the wide
+    end of published ranges; "chronic" is the hemosiderin rim (a chronic cavity can be T2-bright);
+    brain-based, timing less reliable elsewhere; stronger at 3 T, weaker deoxy-Hb darkening on FSE.
+* Checks: `--test-hema` (auto pick, side by side, whole slice; `DV_TEST_HEMA="hx0,hy0,hx1,hy1;rx0,ry0,rx1,ry1"`
+  adds a hematoma and a reference ellipse), `--tab home|measure|muscle|hema|view`.
+
+## Bone ROI rework, tissue colouring and multimodal auto-draft (round 12)
+
+* **Bone ROI** reworked for muscle fat mapping around the spine:
+  * Muscle PDFF / R2* only (whole band to 2 cm when no muscle ROI), split **left / right** of the
+    vertebra ROI's centre of mass (in patient coordinates, so image rotation is irrelevant) and by
+    **distance band from the vertebra edge**: 0–0.5 / 0.5–1 / 1–2 / 2 cm+ (edges adjustable). The
+    exact Euclidean distance transform gives the bands in mm.
+  * A **rotatable left/right divider** is drawn on the image (yellow dashed line through the COM,
+    A/P drag handles, Lt/Rt labels); drag an end, or use the panel's "기울기" slider (±60°), to tilt
+    it to the patient's true anterior–posterior axis. `bone_divider` / `set_divider_angle`.
+  * The report reads **one chosen pane**: a "분석할 창 창1..4 / 자동" picker (auto = the pane that has
+    a vertebra ROI, which also fixes "the ribbon ROI and the panel aren't linked" — they are the
+    same ROIs; the panel just follows the pane with them). That pane gets a **thick yellow box**.
+  * Layperson report for the current cut: a Lt/Rt × band table with green→red heat cells, a Lt/Rt
+    grouped bar chart, and a plain sentence (e.g. "우측 근육에 지방이 더 많습니다 (좌 … vs 우 …, 차이 …%p)").
+    Per-slice / per-level summary collapsible; copy / CSV with side+band columns.
+  * Checked on 00433774 (`--test-bone`): L4 slice, Lt 46/65/60, Rt 80/78/72/67 %, verdict and
+    yellow box correct.
+* **CT · 조직 분석** ribbon tab, toggleable tissue colour overlay (analysis module):
+  * CT (`src/tissue.rs`): pixels coloured by Hounsfield unit into 공기 / 지방 / 액체·CSF / 근육·연부조직 /
+    디스크 / 뼈 / 금속 with standard default cut-offs (−300 / −30 / 18 / 60 / 130 / 1000 HU, adjustable).
+    HU cannot fully separate muscle / disc / skin, so the muscle↔disc split is a guide and skin is
+    soft tissue. Legend shows each class's area; click a class to hide it.
+  * MRI (`src/app/tissue.rs`): same-plane PDFF (IDEAL IQ) splits 지방 (PDFF ≥ threshold, default 50 %)
+    vs 근육, background from low signal. Drawn like the hematoma heat map, with per-pixel hover
+    (HU or PDFF + class). Deterministic, cached. Checked on the CBCT ankle and on AXL T1 + FatFrac.
+* **Multimodal auto-ROI draft** (Muscle tab, "🪄 자동 ROI 초안"): from the tissue map, connected
+  components make an editable **vertebra ROI** (largest central fatty-marrow blob) and **muscle
+  ROIs** (muscle components ≥ ~0.8 cm²), tagged so the existing Bone ROI / classification picks them
+  up — so the vertebra and muscle ROIs need not be drawn by hand. It is a starting draft to check
+  and correct, not a final segmentation (CT HU separates tissues better than MRI). `--test-auto`
+  on 00433774 made 18 draft ROIs (vertebra PDFF 83 %, paraspinal muscle 18–26 %).

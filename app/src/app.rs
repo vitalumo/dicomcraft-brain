@@ -16,6 +16,14 @@ use crate::dicom_load::{dot, Frame, Geom, Image, Pixels};
 use crate::library::{Decoder, Entry, ImgKey, Library, ProblemKind, SeriesRef};
 use crate::quant::{self, Colormap, MapKind};
 use crate::render;
+use crate::hematoma;
+
+mod hema;
+mod ribbon;
+mod tissue;
+use hema::HemaMap;
+use tissue::TissueMap;
+use ribbon::{PanelCtx, RibbonTab};
 
 /// Built with the analysis module (Cargo feature "analysis", on by default). Without it the
 /// program is a plain viewer: no colour maps, no quantitative panel, no derived indices.
@@ -86,28 +94,50 @@ struct VertRef {
     com_pt: Option<[f64; 3]>,
 }
 
-/// Zones of one axial slice for the Bone ROI panel. Index: 0 vertebra, 1 whole muscle,
-/// 2 anterior near, 3 posterior near, 4 anterior far, 5 posterior far.
-const NZ: usize = 6;
+/// Muscle PDFF / R2* of one axial slice, split by side (patient left / right of the vertebra
+/// centre of mass, along a line the user can tilt) and by distance band from the vertebra edge
+/// (0-0.5, 0.5-1, 1-2, 2 cm+). Zone index = side * NBAND + band; side 0 = Lt, 1 = Rt.
+const NBAND: usize = 4;
+const NZ: usize = 2 * NBAND;
+const BAND_COLORS: [Color32; NBAND] = [
+    Color32::from_rgb(120, 200, 255),
+    Color32::from_rgb(80, 150, 240),
+    Color32::from_rgb(120, 230, 150),
+    Color32::from_rgb(235, 200, 90),
+];
+const SIDE_COLORS: [Color32; 2] = [Color32::from_rgb(90, 180, 255), Color32::from_rgb(255, 170, 90)];
+fn side_name(s: usize) -> &'static str {
+    if s == 0 { "좌 Lt" } else { "우 Rt" }
+}
+
 struct SliceZones {
     idx: usize,
     level: Option<u8>,
-    has_muscle: bool,
+    /// [side * NBAND + band]
     pdff: Vec<Vec<f64>>,
     r2: Vec<Vec<f64>>,
     dropped: Vec<usize>,
     area_mm2: Vec<f64>,
+    vert_pdff: Vec<f64>,
+    vert_r2: Vec<f64>,
     note: Vec<String>,
 }
 
-const ZONE_COLORS: [Color32; NZ] = [
-    Color32::from_rgb(255, 140, 70),
-    Color32::from_rgb(110, 230, 120),
-    Color32::from_rgb(120, 190, 255),
-    Color32::from_rgb(255, 215, 90),
-    Color32::from_rgb(60, 110, 210),
-    Color32::from_rgb(190, 130, 30),
-];
+impl SliceZones {
+    fn pdff_mean(&self, side: usize, band: usize) -> Option<f64> {
+        quant::stats(&self.pdff[side * NBAND + band], 1.0).map(|s| s.mean)
+    }
+}
+
+/// The left/right dividing line on one image (image pixel coordinates).
+#[derive(Clone, Copy)]
+struct Divider {
+    com: Pos2,
+    end_a: Pos2,
+    end_p: Pos2,
+    lt: Pos2,
+    rt: Pos2,
+}
 
 /// An annotation being drawn.
 struct Draft {
@@ -164,6 +194,11 @@ struct View {
     fuse_alpha: f32,
     last_scale: f64,
     last_image: Option<Arc<Image>>,
+    /// hematoma stage colour map drawn over the image
+    hema_tex: Option<TextureHandle>,
+    hema_tex_sig: u64,
+    tissue_tex: Option<TextureHandle>,
+    tissue_tex_sig: u64,
 }
 
 impl Default for View {
@@ -203,6 +238,10 @@ impl Default for View {
             fuse_alpha: 0.65,
             last_scale: 1.0,
             last_image: None,
+            hema_tex: None,
+            hema_tex_sig: 0,
+            tissue_tex: None,
+            tissue_tex_sig: 0,
         }
     }
 }
@@ -271,6 +310,11 @@ pub struct ViewerApp {
     /// (sagittal), a partial erase, and the Bone ROI panel opened.
     /// Vertebra box as fractions of the image: env DV_TEST_BONE="x0,y0,x1,y1".
     pub test_bone: bool,
+    /// command line (checks): pick T1 / T2, show them side by side with the whole-slice stage map
+    pub test_hema: bool,
+    pub test_auto: bool,
+    /// command line (checks): open this ribbon tab (0 home .. 4 view)
+    pub start_tab: Option<u8>,
     metric_off: std::collections::HashSet<(MapKind, &'static str)>,
     cine_fps: f32,
     thumbs: HashMap<String, TextureHandle>,
@@ -291,8 +335,9 @@ pub struct ViewerApp {
     erase_mm: f32,
     erase_selected_only: bool,
     /// near band width and outer limit around the vertebra, mm
-    band_mm: f64,
-    outer_mm: f64,
+    band_edges: [f64; 3],
+    bone_div_angle: f32,
+    bone_pin: Option<usize>,
     show_bands: bool,
     /// pane the Bone ROI panel reports on (the last axial pane selected)
     bone_vi: usize,
@@ -300,13 +345,37 @@ pub struct ViewerApp {
     /// Bone ROI results per slice and band outlines per image, with the settings they were made with
     zone_cache: RefCell<HashMap<AKey, (u64, Rc<SliceZones>)>>,
     band_cache: RefCell<HashMap<AKey, (u64, Rc<BandOutline>)>>,
+    /// Office-style ribbon
+    ribbon_tab: RibbonTab,
+    ribbon_collapsed: bool,
+    /// which analysis the right-hand panels show
+    panel_ctx: PanelCtx,
+    /// Hematoma analysis: T1 / T2 series, settings, results
+    show_hema: bool,
+    hema_overlay: bool,
+    hema_t1: Option<String>,
+    hema_t2: Option<String>,
+    hema_th: hematoma::Thresholds,
+    hema_median: bool,
+    /// true = only inside the hematoma ROIs, false = the whole slice
+    hema_scope_roi: bool,
+    hema_fat_thr: f32,
+    hema_alpha: f32,
+    hema_show_other: bool,
+    show_hema_table: bool,
+    hema_cache: RefCell<HashMap<AKey, (u64, Rc<HemaMap>)>>,
+    show_tissue: bool,
+    tissue_hu: crate::tissue::HuBreaks,
+    tissue_fat_thr: f32,
+    tissue_alpha: f32,
+    tissue_hide: std::collections::HashSet<u8>,
+    tissue_cache: RefCell<HashMap<AKey, (u64, Rc<TissueMap>)>>,
 }
 
 /// Band outlines around a vertebra ROI (image pixel coordinates).
 struct BandOutline {
-    near: Vec<[Pos2; 2]>,
-    far: Vec<[Pos2; 2]>,
-    com: Pos2,
+    /// outline of each distance-band edge
+    rings: Vec<Vec<[Pos2; 2]>>,
 }
 
 fn install_fonts(ctx: &egui::Context) -> bool {
@@ -385,6 +454,9 @@ impl ViewerApp {
             pick: vec![],
             test_roi: false,
             test_bone: false,
+            test_hema: false,
+            test_auto: false,
+            start_tab: None,
             metric_off: Default::default(),
             cine_fps: 10.0,
             thumbs: HashMap::new(),
@@ -400,19 +472,46 @@ impl ViewerApp {
             next_level: 1,
             erase_mm: 3.0,
             erase_selected_only: false,
-            band_mm: 10.0,
-            outer_mm: 20.0,
+            band_edges: [5.0, 10.0, 20.0],
+            bone_div_angle: 0.0,
+            bone_pin: None,
             show_bands: true,
             bone_vi: 0,
             key_info: RefCell::new(HashMap::new()),
             zone_cache: RefCell::new(HashMap::new()),
             band_cache: RefCell::new(HashMap::new()),
+            ribbon_tab: RibbonTab::Home,
+            ribbon_collapsed: false,
+            panel_ctx: PanelCtx::Muscle,
+            show_hema: false,
+            hema_overlay: true,
+            hema_t1: None,
+            hema_t2: None,
+            hema_th: hematoma::Thresholds::default(),
+            hema_median: true,
+            hema_scope_roi: true,
+            hema_fat_thr: 30.0,
+            hema_alpha: 0.55,
+            hema_show_other: false,
+            show_hema_table: false,
+            hema_cache: RefCell::new(HashMap::new()),
+            show_tissue: false,
+            tissue_hu: crate::tissue::HuBreaks::default(),
+            tissue_fat_thr: 50.0,
+            tissue_alpha: 0.5,
+            tissue_hide: Default::default(),
+            tissue_cache: RefCell::new(HashMap::new()),
         };
         if screenshot_mode_off(&app) {
             if let Some(st) = cc.storage {
                 app.analysis_on = ANALYSIS_BUILD && eframe::get_value::<bool>(st, "analysis_on").unwrap_or(true);
                 app.r2_mask_on = eframe::get_value::<bool>(st, "r2_mask_on").unwrap_or(false);
                 app.r2_mask_thr = eframe::get_value::<f64>(st, "r2_mask_thr").unwrap_or(0.0);
+                app.ribbon_tab = RibbonTab::from_u8(eframe::get_value::<u8>(st, "ribbon_tab").unwrap_or(0));
+                app.ribbon_collapsed = eframe::get_value::<bool>(st, "ribbon_collapsed").unwrap_or(false);
+                if app.ribbon_tab == RibbonTab::Hematoma {
+                    app.panel_ctx = PanelCtx::Hematoma;
+                }
             }
         }
         if let Some(r) = app.lib.all_series().first().copied() {
@@ -513,6 +612,8 @@ impl ViewerApp {
     fn refresh_views(&mut self) {
         self.key_info.borrow_mut().clear();
         self.zone_cache.borrow_mut().clear();
+        self.hema_cache.borrow_mut().clear();
+        self.tissue_cache.borrow_mut().clear();
         for vi in 0..self.views.len() {
             let Some(uid) = self.views[vi].series_uid.clone() else { continue };
             match self.find_series(&uid) {
@@ -789,368 +890,6 @@ impl ViewerApp {
         for v in &mut self.views {
             v.draft = None;
         }
-    }
-
-    // ---------------------------------------------------------------------------------------
-    // Menu bar (PACSPLUS-style menus plus MicroDicom's measure / sync options)
-    // ---------------------------------------------------------------------------------------
-
-    fn menu_bar(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
-        egui::menu::bar(ui, |ui| {
-            ui.menu_button("파일", |ui| {
-                if ui.button("📄 파일 열기...    Ctrl+O").clicked() {
-                    ui.close_menu();
-                    self.cmd_open_files(ctx);
-                }
-                if ui.button("📁 폴더 열기...").clicked() {
-                    ui.close_menu();
-                    self.cmd_open_folder(ctx);
-                }
-                if let Some(dir) = pacsplus_image_dir() {
-                    if ui.button("🏥 PACSPLUS 영상 폴더").clicked() {
-                        ui.close_menu();
-                        self.open_paths(vec![dir], ctx);
-                    }
-                }
-                ui.menu_button("🕘 최근 폴더", |ui| {
-                    if self.recent.is_empty() {
-                        ui.label("최근에 연 폴더가 없습니다");
-                    }
-                    let mut pick = None;
-                    for r in &self.recent {
-                        if ui.button(r).clicked() {
-                            pick = Some(PathBuf::from(r));
-                            ui.close_menu();
-                        }
-                    }
-                    if let Some(p) = pick {
-                        self.open_paths(vec![p], ctx);
-                    }
-                });
-                ui.separator();
-                if ui.button("🖼 현재 화면을 그림(PNG)으로 저장...  Ctrl+S").clicked() {
-                    ui.close_menu();
-                    self.cmd_export_view(ctx);
-                }
-                if ui.button("🏷 DICOM 태그를 글자 파일로 저장...").clicked() {
-                    ui.close_menu();
-                    self.cmd_save_tags();
-                }
-                if ui.button("💾 문제 목록 보고서 저장...").clicked() {
-                    ui.close_menu();
-                    self.save_report();
-                }
-                ui.separator();
-                if ui.button("✖ 모두 닫기").clicked() {
-                    ui.close_menu();
-                    self.cmd_close_all();
-                }
-                if ui.button("끝내기").clicked() {
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-                }
-            });
-            ui.menu_button("보기", |ui| {
-                for (label, r, c) in [("1 x 1", 1, 1), ("1 x 2", 1, 2), ("2 x 1", 2, 1), ("2 x 2", 2, 2)] {
-                    if ui.radio(self.rows == r && self.cols == c, format!("화면 {label}")).clicked() {
-                        self.set_layout(r, c);
-                        ui.close_menu();
-                    }
-                }
-                ui.separator();
-                ui.checkbox(&mut self.show_overlay, "환자/영상 정보 표시");
-                ui.checkbox(&mut self.show_annots, "측정/주석 표시");
-                ui.checkbox(&mut self.show_refs, "참조선: 현재 위치");
-                ui.checkbox(&mut self.show_ref_bounds, "참조선: 시리즈 처음/끝");
-                ui.separator();
-                ui.checkbox(&mut self.show_tags, "DICOM 태그 창");
-                ui.checkbox(&mut self.show_quant, "정량 분석 패널 (오른쪽)    Q");
-                ui.checkbox(&mut self.link_rois, "ROI를 같은 위치의 다른 시리즈에도 표시");
-                if ANALYSIS_BUILD {
-                    ui.separator();
-                    let before = self.analysis_on;
-                    ui.checkbox(&mut self.analysis_on, "분석 모듈 사용 (연구용: 컬러 맵·정량 패널·R2* 가림)")
-                        .on_hover_text("끄면 일반 PACS 뷰어로만 동작합니다. 분석 기능은 기본 뷰어와 분리된 모듈입니다.");
-                    if before != self.analysis_on {
-                        audit(&format!("분석 모듈 {},,", if self.analysis_on { "켜기" } else { "끄기" }));
-                        for v in &mut self.views {
-                            v.tex_sig = None;
-                        }
-                    }
-                }
-                ui.checkbox(&mut self.show_problems, "문제 목록");
-            });
-            ui.menu_button("영상", |ui| {
-                let a = self.active;
-                if ui.button("자동 W/L    A").clicked() {
-                    self.cmd_auto_wl();
-                    ui.close_menu();
-                }
-                if ui.button("파일에 저장된 W/L").clicked() {
-                    self.views[a].wl = None;
-                    ui.close_menu();
-                }
-                for (i, (name, c, w)) in PRESETS.iter().enumerate() {
-                    if ui.button(format!("{name}  ({w:.0} / {c:.0})    {}", i + 1)).clicked() {
-                        self.views[a].wl = Some((*c, *w));
-                        ui.close_menu();
-                    }
-                }
-                ui.separator();
-                if ui.button("반전    I").clicked() {
-                    self.views[a].invert = !self.views[a].invert;
-                    ui.close_menu();
-                }
-                if ui.button("오른쪽으로 90° 회전").clicked() {
-                    self.views[a].rotate = (self.views[a].rotate + 1) % 4;
-                    ui.close_menu();
-                }
-                if ui.button("왼쪽으로 90° 회전").clicked() {
-                    self.views[a].rotate = (self.views[a].rotate + 3) % 4;
-                    ui.close_menu();
-                }
-                if ui.button("좌우 뒤집기").clicked() {
-                    self.views[a].flip_h = !self.views[a].flip_h;
-                    ui.close_menu();
-                }
-                if ui.button("상하 뒤집기").clicked() {
-                    self.views[a].flip_v = !self.views[a].flip_v;
-                    ui.close_menu();
-                }
-                ui.separator();
-                if ui.button("화면에 맞춤    F").clicked() {
-                    self.cmd_fit();
-                    ui.close_menu();
-                }
-                if ui.button("실제 크기 (1:1)").clicked() {
-                    self.cmd_one_to_one(ctx);
-                    ui.close_menu();
-                }
-                if ui.button("원래대로    R").clicked() {
-                    self.views[a].reset_view();
-                    ui.close_menu();
-                }
-            });
-            ui.menu_button("측정/주석", |ui| {
-                for t in [AnnTool::Line, AnnTool::Angle, AnnTool::Rect, AnnTool::Ellipse, AnnTool::Freehand, AnnTool::Arrow, AnnTool::Text, AnnTool::Point] {
-                    if ui.radio(self.tool == Tool::Annot(t), t.label()).clicked() {
-                        self.set_tool(Tool::Annot(t));
-                        ui.close_menu();
-                    }
-                }
-                if ui.radio(self.tool == Tool::Select, "↖ 선택 / 옮기기    S").clicked() {
-                    self.set_tool(Tool::Select);
-                    ui.close_menu();
-                }
-                ui.separator();
-                if ui.add_enabled(self.annots.has_selection(), egui::Button::new("선택 항목 지우기    Delete")).clicked() {
-                    self.cmd_delete_selected();
-                    ui.close_menu();
-                }
-                if ui.button("현재 영상의 측정/주석 모두 지우기").clicked() {
-                    self.cmd_delete_image();
-                    ui.close_menu();
-                }
-                if ui.button("현재 시리즈의 측정/주석 모두 지우기").clicked() {
-                    self.cmd_delete_series();
-                    ui.close_menu();
-                }
-                if ui.button("모든 측정/주석 지우기").clicked() {
-                    self.cmd_delete_all();
-                    ui.close_menu();
-                }
-                if ui.button("되돌리기    Ctrl+Z").clicked() {
-                    self.cmd_undo();
-                    ui.close_menu();
-                }
-                ui.separator();
-                if ui.add_enabled(self.annots.has_selection(), egui::Button::new("선택 항목을 시리즈 전체 영상에 복사")).clicked() {
-                    self.cmd_duplicate();
-                    ui.close_menu();
-                }
-                ui.separator();
-                ui.label("길이 단위");
-                ui.horizontal(|ui| {
-                    ui.radio_value(&mut self.annots.cm, false, "mm");
-                    ui.radio_value(&mut self.annots.cm, true, "cm");
-                });
-            });
-            ui.menu_button("동기화", |ui| {
-                ui.checkbox(&mut self.sync_scroll, "위치 (같은 방향 시리즈끼리)");
-                ui.checkbox(&mut self.sync_wl, "밝기/대비 (W/L)");
-                ui.checkbox(&mut self.sync_zoom, "확대/이동");
-            });
-            ui.menu_button("도움말", |ui| {
-                if ui.button("허가·인증 관련 안내").clicked() {
-                    self.show_reg = true;
-                    ui.close_menu();
-                }
-                if ui.button("마우스·단축키 안내    F1").clicked() {
-                    self.show_help = true;
-                    ui.close_menu();
-                }
-            });
-        });
-    }
-
-    // ---------------------------------------------------------------------------------------
-    // Tool bar
-    // ---------------------------------------------------------------------------------------
-
-    fn toolbar(&mut self, ui: &mut egui::Ui, ctx: &egui::Context) {
-        ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing.x = 3.0;
-            if ui.button("📄 열기").on_hover_text("DICOM 파일 열기 (Ctrl+O)").clicked() {
-                self.cmd_open_files(ctx);
-            }
-            if ui.button("📁 폴더").on_hover_text("폴더 안의 모든 DICOM (하위 폴더 포함)").clicked() {
-                self.cmd_open_folder(ctx);
-            }
-            if let Some(dir) = pacsplus_image_dir() {
-                if ui.button("🏥 PACSPLUS").on_hover_text(format!("원본 프로그램이 받아 둔 영상 폴더:\n{}", dir.display())).clicked() {
-                    self.open_paths(vec![dir], ctx);
-                }
-            }
-            ui.separator();
-            for (label, r, c) in [("1x1", 1, 1), ("1x2", 1, 2), ("2x1", 2, 1), ("2x2", 2, 2)] {
-                if ui
-                    .selectable_label(self.rows == r && self.cols == c, RichText::new(label))
-                    .on_hover_text(format!("화면 {r} x {c}"))
-                    .clicked()
-                {
-                    self.set_layout(r, c);
-                }
-            }
-            ui.separator();
-            for (t, label, tip) in [
-                (Tool::WindowLevel, "◐ W/L", "끌어서 밝기/대비 조절 (W) · 오른쪽 버튼 끌기는 언제나 W/L"),
-                (Tool::Pan, "✋ 이동", "끌어서 영상 이동 (P) · 가운데 버튼은 언제나 이동"),
-                (Tool::Zoom, "🔍 확대", "위아래로 끌어 확대/축소 (Z) · Ctrl+휠"),
-                (Tool::Scroll, "↕ 넘기기", "위아래로 끌어 영상 넘기기 · 휠"),
-                (Tool::Magnify, "🔎 돋보기", "누르고 있는 동안 그 부분을 크게 봅니다 (M)"),
-                (Tool::Select, "↖ 선택", "측정/주석을 눌러 고르고, 끌어서 옮기고, Delete로 지웁니다 (S)"),
-            ] {
-                if ui.selectable_label(self.tool == t, label).on_hover_text(tip).clicked() {
-                    self.set_tool(t);
-                }
-            }
-            ui.separator();
-            for t in [AnnTool::Line, AnnTool::Angle, AnnTool::Rect, AnnTool::Ellipse, AnnTool::Freehand, AnnTool::Arrow, AnnTool::Text, AnnTool::Point] {
-                let on = self.tool == Tool::Annot(t) && self.draw_role == Role::General;
-                if ui.selectable_label(on, t.label()).on_hover_text(t.tip()).clicked() {
-                    self.draw_role = Role::General;
-                    self.set_tool(Tool::Annot(t));
-                }
-            }
-            ui.menu_button(RichText::new("🗑 지우기").color(Color32::from_rgb(255, 170, 150)), |ui| {
-                if ui.add_enabled(self.annots.has_selection(), egui::Button::new("선택 항목 지우기 (Delete)")).clicked() {
-                    self.cmd_delete_selected();
-                    ui.close_menu();
-                }
-                if ui.button("현재 영상 모두 지우기").clicked() {
-                    self.cmd_delete_image();
-                    ui.close_menu();
-                }
-                if ui.button("현재 시리즈 모두 지우기").clicked() {
-                    self.cmd_delete_series();
-                    ui.close_menu();
-                }
-                if ui.button("전체 지우기").clicked() {
-                    self.cmd_delete_all();
-                    ui.close_menu();
-                }
-                ui.separator();
-                if ui.button("되돌리기 (Ctrl+Z)").clicked() {
-                    self.cmd_undo();
-                    ui.close_menu();
-                }
-            })
-            .response
-            .on_hover_text("측정/주석 지우기 · 영상 위에서 오른쪽 클릭해도 됩니다");
-            self.erase_controls(ui);
-            ui.separator();
-            let a = self.active;
-            if ui.button("자동").on_hover_text("자동 W/L (A)").clicked() {
-                self.cmd_auto_wl();
-            }
-            egui::ComboBox::from_id_salt("presets").width(84.0).selected_text("프리셋").show_ui(ui, |ui| {
-                if ui.button("파일에 저장된 값").clicked() {
-                    self.views[a].wl = None;
-                }
-                if let Some(img) = self.current_image(a) {
-                    for (c, w, e) in &img.window_explanations {
-                        let label = if e.is_empty() { format!("파일: {w:.0} / {c:.0}") } else { format!("파일 {e}: {w:.0} / {c:.0}") };
-                        if ui.button(label).clicked() {
-                            self.views[a].wl = Some((*c, *w));
-                        }
-                    }
-                }
-                for (i, (name, c, w)) in PRESETS.iter().enumerate() {
-                    if ui.button(format!("{} {name}  ({w:.0} / {c:.0})", i + 1)).clicked() {
-                        self.views[a].wl = Some((*c, *w));
-                    }
-                }
-            });
-            if ui.selectable_label(self.views[a].invert, "반전").on_hover_text("흑백 반전 (I)").clicked() {
-                self.views[a].invert = !self.views[a].invert;
-            }
-            if ui.button("↻").on_hover_text("90° 회전").clicked() {
-                self.views[a].rotate = (self.views[a].rotate + 1) % 4;
-            }
-            if ui.button("⇔").on_hover_text("좌우 뒤집기").clicked() {
-                self.views[a].flip_h = !self.views[a].flip_h;
-            }
-            if ui.button("⇕").on_hover_text("상하 뒤집기").clicked() {
-                self.views[a].flip_v = !self.views[a].flip_v;
-            }
-            if ui.button("맞춤").on_hover_text("화면에 맞춤 (F)").clicked() {
-                self.cmd_fit();
-            }
-            if ui.button("1:1").on_hover_text("실제 크기").clicked() {
-                self.cmd_one_to_one(ctx);
-            }
-            if ui.button("⟲").on_hover_text("원래대로 (R)").clicked() {
-                self.views[a].reset_view();
-            }
-            ui.separator();
-            let playing = self.views[a].playing;
-            if ui.selectable_label(playing, if playing { "⏸" } else { "▶" }).on_hover_text("연속 재생 (Space)").clicked() {
-                self.views[a].playing = !playing;
-            }
-            ui.add(egui::DragValue::new(&mut self.cine_fps).range(1.0..=60.0).suffix(" fps").speed(0.2));
-            ui.separator();
-            ui.checkbox(&mut self.sync_scroll, "위치 동기화")
-                .on_hover_text("같은 방향(예: Axial끼리)으로 찍은 다른 창만 같은 위치로 함께 넘깁니다");
-            ui.checkbox(&mut self.show_refs, "참조선")
-                .on_hover_text("선택된 창의 현재 영상 위치를 다른 방향 영상 위에 선으로 표시합니다");
-            if ui.selectable_label(self.show_tags, "🏷 태그").clicked() {
-                self.show_tags = !self.show_tags;
-            }
-            if self.analysis()
-                && ui
-                .selectable_label(self.show_quant, RichText::new("📊 분석 패널").color(Color32::from_rgb(140, 220, 160)))
-                .on_hover_text("오른쪽 정량 분석 패널 열기/닫기 (Q): PDFF·R2*·HU 등 ROI 수치")
-                .clicked()
-            {
-                self.show_quant = !self.show_quant;
-            }
-            if self.analysis()
-                && ui
-                    .selectable_label(self.show_bone, RichText::new("▣ Bone ROI").color(Color32::from_rgb(255, 170, 110)))
-                    .on_hover_text("척추뼈·근육 ROI와 뼈 주변 1cm 띠(앞/뒤)의 PDFF·R2* 그래프 패널")
-                    .clicked()
-            {
-                self.show_bone = !self.show_bone;
-            }
-            let n_err = self.lib.problems.iter().filter(|p| p.kind == ProblemKind::Error).count();
-            let label = if n_err > 0 {
-                RichText::new(format!("⚠ 문제 {n_err}")).color(Color32::from_rgb(255, 120, 100))
-            } else {
-                RichText::new(format!("문제 ({})", self.lib.problems.len()))
-            };
-            if ui.selectable_label(self.show_problems, label).clicked() {
-                self.show_problems = !self.show_problems;
-            }
-        });
     }
 
     fn series_panel(&mut self, ui: &mut egui::Ui) {
@@ -1454,6 +1193,7 @@ impl ViewerApp {
         });
         if self.analysis() && ctx.input(|i| !i.modifiers.command && i.key_pressed(Key::Q)) {
             self.show_quant = !self.show_quant;
+            self.panel_ctx = PanelCtx::Muscle;
         }
         if del {
             self.cmd_delete_selected();
@@ -1684,6 +1424,15 @@ impl ViewerApp {
         }
 
         let img_rect = self.draw_image(ui, vi, rect, &img, &resp, true);
+        // Hematoma analysis: stage colours over the T1 / T2 image
+        let hema_on = self.analysis() && self.hema_overlay && self.hema_role(vi).is_some();
+        if hema_on {
+            self.draw_hema_overlay(ui, vi, rect);
+        }
+        let tissue_on = self.analysis() && self.show_tissue && self.tissue_available(vi);
+        if tissue_on {
+            self.draw_tissue_overlay(ui, vi, rect);
+        }
 
         // --- mouse interaction ---
         let range = (frame.max - frame.min).max(1.0) as f64;
@@ -1697,7 +1446,27 @@ impl ViewerApp {
         let primary = resp.dragged_by(PointerButton::Primary);
         let secondary = resp.dragged_by(PointerButton::Secondary);
         let middle = resp.dragged_by(PointerButton::Middle);
-        if secondary || (primary && self.tool == Tool::WindowLevel) {
+        // Bone ROI: drag the yellow divider ends (A/P) to tilt the left/right split
+        let mut div_drag = false;
+        if self.show_bone && self.show_bands && self.analysis() && !matches!(self.tool, Tool::Annot(_) | Tool::Erase) {
+            let bkey: AKey = (key.clone(), fi as u32);
+            let bdims = (frame.width, frame.height);
+            let idxv = self.views[vi].index;
+            if let Some(div) = self.bone_divider(vi, idxv, &bkey, bdims) {
+                for (hk, end) in [div.end_a, div.end_p].into_iter().enumerate() {
+                    let hs = self.image_to_screen(vi, img_rect, end, frame.width, frame.height);
+                    let hresp = ui.interact(Rect::from_center_size(hs, Vec2::splat(20.0)), egui::Id::new(("bonediv", vi, hk)), Sense::drag());
+                    if hresp.dragged() {
+                        if let Some(pp) = hresp.interact_pointer_pos().and_then(|p| self.screen_to_image(vi, img_rect, p, frame.width, frame.height)) {
+                            self.set_divider_angle(vi, idxv, &bkey, bdims, pp);
+                            div_drag = true;
+                        }
+                    }
+                }
+            }
+        }
+        if div_drag {
+        } else if secondary || (primary && self.tool == Tool::WindowLevel) {
             w = (w + delta.x as f64 * wl_speed).max(1.0);
             c += delta.y as f64 * wl_speed;
             if delta != Vec2::ZERO {
@@ -1796,7 +1565,7 @@ impl ViewerApp {
                 }
             }
         }
-        if resp.drag_started_by(PointerButton::Primary) {
+        if !div_drag && resp.drag_started_by(PointerButton::Primary) {
             let origin = ui.input(|i| i.pointer.press_origin());
             let start = origin.and_then(|o| self.screen_to_image(vi, img_rect, o, frame.width, frame.height));
             if let (Some(start), Some(now)) = (start, ptr_img) {
@@ -1819,7 +1588,7 @@ impl ViewerApp {
                 }
             }
         }
-        if resp.dragged_by(PointerButton::Primary) {
+        if !div_drag && resp.dragged_by(PointerButton::Primary) {
             if let Some(p) = ptr_img {
                 if self.views[vi].moving {
                     if let Some(last) = self.views[vi].last_drag_img {
@@ -1939,6 +1708,15 @@ impl ViewerApp {
                     if a.tag.role == Role::Level {
                         let l = a.tag.level.map(|l| LEVELS[l as usize]).unwrap_or("?");
                         labels.insert(0, format!("레벨 {l}"));
+                    } else if a.tag.role == Role::Reference {
+                        labels = vec!["기준 조직".into()];
+                    } else if a.tag.role == Role::Hematoma {
+                        labels = vec!["출혈 ROI".into()];
+                        if self.hema_role(vi).is_some() {
+                            if let Some(t) = self.hema_roi_label(vi, &a.shape) {
+                                labels.push(t);
+                            }
+                        }
                     } else {
                         n_roi += 1;
                         let e = self.effective_tag(vi, idx, a, dims);
@@ -2060,7 +1838,7 @@ impl ViewerApp {
                 self.cmd_delete_all();
                 ui.close_menu();
             }
-            if ui.button("↶ 되돌리기    Ctrl+Z").clicked() {
+            if ui.button("⟲ 되돌리기    Ctrl+Z").clicked() {
                 self.cmd_undo();
                 ui.close_menu();
             }
@@ -2110,6 +1888,17 @@ impl ViewerApp {
             })
         });
 
+        let hover_val = if hema_on || tissue_on {
+            let ip = resp.hover_pos().and_then(|p| self.screen_to_image(vi, img_rect, p, frame.width, frame.height));
+            let extra = ip.and_then(|ip| if hema_on { self.hema_hover(vi, ip) } else { self.tissue_hover(vi, ip) });
+            match (hover_val, extra) {
+                (Some(a), Some(b)) => Some(format!("{a}
+{b}")),
+                (a, b) => a.or(b),
+            }
+        } else {
+            hover_val
+        };
         let (c2, w2) = if color_mode { (c, w) } else { self.views[vi].wl.or(img.window).unwrap_or((c, w)) };
         self.draw_overlay(&painter, vi, rect, Some((&img, c2, w2, hover_val)));
         if color_mode {
@@ -2123,6 +1912,10 @@ impl ViewerApp {
             r.on_hover_text(img.notes.join("\n"));
         }
         draw_border(&painter, rect, is_active);
+        // thick yellow box around the pane the Bone ROI report reads
+        if self.analysis() && self.show_bone && vi == self.bone_vi {
+            painter.rect_stroke(rect.shrink(2.0), 0.0, Stroke::new(3.5_f32, Color32::from_rgb(255, 215, 40)));
+        }
     }
 
     fn text_prompt_window(&mut self, ctx: &egui::Context) {
@@ -2636,10 +2429,6 @@ impl ViewerApp {
         c.get(k).cloned()
     }
 
-    fn is_axial(&self, vi: usize) -> bool {
-        let v = &self.views[vi];
-        v.geoms.get(v.index).copied().flatten().map(|g| g.normal()[2].abs() > 0.7).unwrap_or(false)
-    }
 
     /// Spine level of the plane `g`: the sagittal level box this plane passes through (the one
     /// whose centre is closest to the plane when it cuts several).
@@ -2819,16 +2608,15 @@ impl ViewerApp {
         Ok(pts.iter().map(|p| sample(f, quant::map_point(*p, &my, &pg), sc)).collect())
     }
 
-    fn zone_names(&self) -> [String; NZ] {
-        let (b, o) = (self.band_mm, self.outer_mm);
-        [
-            "척추뼈".into(),
-            "근육 전체".into(),
-            format!("앞 0–{b:.0}mm"),
-            format!("뒤 0–{b:.0}mm"),
-            format!("앞 {b:.0}–{o:.0}mm"),
-            format!("뒤 {b:.0}–{o:.0}mm"),
-        ]
+    fn band_label(&self, b: usize) -> String {
+        let e = self.band_edges;
+        let cm = |mm: f64| mm / 10.0;
+        match b {
+            0 => format!("0–{:.1}cm", cm(e[0])),
+            1 => format!("{:.1}–{:.1}cm", cm(e[0]), cm(e[1])),
+            2 => format!("{:.1}–{:.1}cm", cm(e[1]), cm(e[2])),
+            _ => format!("{:.1}cm+", cm(e[2])),
+        }
     }
 
     /// `slice_zones`, kept until the ROIs or settings change (not kept while images still load).
@@ -2837,7 +2625,7 @@ impl ViewerApp {
         let v = &self.views[vi];
         let sig = {
             let mut hs = std::collections::hash_map::DefaultHasher::new();
-            (self.annots.rev, self.band_mm.to_bits(), self.outer_mm.to_bits(), self.r2_mask_on, self.r2_threshold(vi).to_bits()).hash(&mut hs);
+            (self.annots.rev, self.band_edges.map(|x| x.to_bits()), self.bone_div_angle.to_bits(), self.r2_mask_on, self.r2_threshold(vi).to_bits()).hash(&mut hs);
             (v.series_uid.clone(), v.kind.name(), v.scale_override.map(|s| s.to_bits())).hash(&mut hs);
             hs.finish()
         };
@@ -2890,40 +2678,47 @@ impl ViewerApp {
         let has_muscle = mmask.iter().any(|b| *b);
         let dist = quant::distance_mm(&vmask, w, h, sx, sy);
         let com = centroid(&vpts);
-        // change of the patient's anterior-posterior coordinate per pixel step in x and y
-        let (ax, ay) = g.map(|g| (g.row[1] * g.col_sp, g.col[1] * g.row_sp)).unwrap_or((0.0, sy));
+        let e = self.band_edges;
+        let ang = self.bone_div_angle as f64;
+        let (ca, sa) = (ang.cos(), ang.sin());
+        let com3 = g.map(|g| g.to_patient(com.x as f64 - 0.5, com.y as f64 - 0.5));
+        // side: patient-left (0) vs right (1) of the vertebra centre, along a line tilted by the
+        // user angle; done in patient coordinates so image rotation does not matter
+        let side_of = |p: Pos2| -> usize {
+            let (dx, dy) = match (g, com3) {
+                (Some(g), Some(c)) => {
+                    let q = g.to_patient(p.x as f64 - 0.5, p.y as f64 - 0.5);
+                    (q[0] - c[0], q[1] - c[1])
+                }
+                _ => ((p.x - com.x) as f64, (p.y - com.y) as f64),
+            };
+            if dx * ca + dy * sa >= 0.0 { 0 } else { 1 }
+        };
+        // muscle pixels only (whole band to 2 cm when no muscle ROI), by side and distance band
         let mut zpts: Vec<Vec<Pos2>> = vec![vec![]; NZ];
         for y in 0..h {
             for x in 0..w {
                 let i = y * w + x;
-                let p = Pos2::new(x as f32 + 0.5, y as f32 + 0.5);
                 if vmask[i] {
-                    zpts[0].push(p);
                     continue;
-                }
-                if has_muscle {
-                    if !mmask[i] {
-                        continue;
-                    }
-                    zpts[1].push(p);
                 }
                 let d = dist[i] as f64;
-                let near = d <= self.band_mm;
-                let far = d > self.band_mm && d <= self.outer_mm;
-                if !near && !far {
+                let inside = if has_muscle { mmask[i] } else { d <= e[2] };
+                if !inside {
                     continue;
                 }
-                let post = (p.x - com.x) as f64 * ax + (p.y - com.y) as f64 * ay > 0.0;
-                zpts[match (near, post) {
-                    (true, false) => 2,
-                    (true, true) => 3,
-                    (false, false) => 4,
-                    (false, true) => 5,
-                }]
-                .push(p);
+                let band = if d <= e[0] { 0 } else if d <= e[1] { 1 } else if d <= e[2] { 2 } else { 3 };
+                if !has_muscle && band == 3 {
+                    continue;
+                }
+                let p = Pos2::new(x as f32 + 0.5, y as f32 + 0.5);
+                zpts[side_of(p) * NBAND + band].push(p);
             }
         }
-        let all: Vec<Pos2> = zpts.iter().flatten().copied().collect();
+        let mut all: Vec<Pos2> = vpts.clone();
+        for zp in &zpts {
+            all.extend_from_slice(zp);
+        }
         let mut note = Vec::new();
         let pd = self.sample_kind(vi, idx, MapKind::Pdff, &all);
         let r2 = self.sample_kind(vi, idx, MapKind::R2Star, &all);
@@ -2933,40 +2728,57 @@ impl ViewerApp {
         if let Err(e) = &r2 {
             note.push(format!("R2*: {e}"));
         }
+        if !has_muscle {
+            note.push("근육 ROI가 없어 띠 전체(2 cm까지)로 계산했습니다. 근육만 보려면 '근육 ROI'를 그리세요.".into());
+        }
         let thr = self.r2_threshold(vi);
         let mask_on = self.r2_mask_on && r2.is_ok();
         let mut out = SliceZones {
             idx,
             level: manual_level.or_else(|| g.and_then(|g| self.level_for_plane(&g, &v.frame_of_ref))),
-            has_muscle,
             pdff: vec![vec![]; NZ],
             r2: vec![vec![]; NZ],
             dropped: vec![0; NZ],
             area_mm2: vec![0.0; NZ],
+            vert_pdff: vec![],
+            vert_r2: vec![],
             note,
         };
-        let mut off = 0;
-        for (z, zp) in zpts.iter().enumerate() {
-            for j in off..off + zp.len() {
+        let extract = |rng: std::ops::Range<usize>, pv: &mut Vec<f64>, rvv: &mut Vec<f64>, dropped: &mut usize| {
+            for j in rng {
                 let rv = r2.as_ref().ok().map(|v| v[j]);
                 if let Some(r) = rv.filter(|r| r.is_finite()) {
-                    out.r2[z].push(r);
+                    rvv.push(r);
                 }
                 if let Some(p) = pd.as_ref().ok().map(|v| v[j]).filter(|p| p.is_finite()) {
                     if mask_on && rv.map(|r| r > thr).unwrap_or(false) {
-                        out.dropped[z] += 1;
+                        *dropped += 1;
                     } else {
-                        out.pdff[z].push(p);
+                        pv.push(p);
                     }
                 }
             }
-            off += zp.len();
-            out.area_mm2[z] = zp.len() as f64 * sx * sy;
+        };
+        let mut off = 0;
+        let (mut vp, mut vr, mut dz) = (vec![], vec![], 0);
+        extract(off..off + vpts.len(), &mut vp, &mut vr, &mut dz);
+        out.vert_pdff = vp;
+        out.vert_r2 = vr;
+        off += vpts.len();
+        for z in 0..NZ {
+            let n = zpts[z].len();
+            let (mut pv, mut rvv, mut d) = (vec![], vec![], 0);
+            extract(off..off + n, &mut pv, &mut rvv, &mut d);
+            out.pdff[z] = pv;
+            out.r2[z] = rvv;
+            out.dropped[z] = d;
+            out.area_mm2[z] = n as f64 * sx * sy;
+            off += n;
         }
         Ok(out)
     }
 
-    /// Near / far band outlines around the vertebra ROI and the anterior / posterior split line.
+    /// Distance-band rings around the vertebra, and the user-rotatable left/right divider.
     #[allow(clippy::too_many_arguments)]
     fn draw_bands(&self, painter: &egui::Painter, vi: usize, idx: usize, akey: &AKey, dims: (u32, u32), spacing: Option<(f64, f64)>, to_screen: &dyn Fn(Pos2) -> Pos2) {
         if !self.annots.list(akey).iter().any(|a| a.tag.role == Role::Vertebra) {
@@ -2974,9 +2786,10 @@ impl ViewerApp {
         }
         let g = self.views[vi].geoms.get(idx).copied().flatten();
         let (sx, sy) = g.map(|g| (g.col_sp, g.row_sp)).or(spacing.map(|(r, c)| (c, r))).unwrap_or((1.0, 1.0));
+        let edges = self.band_edges;
         let sig = {
             let mut hs = std::collections::hash_map::DefaultHasher::new();
-            (self.annots.rev, self.band_mm.to_bits(), self.outer_mm.to_bits(), dims, sx.to_bits(), sy.to_bits()).hash(&mut hs);
+            (self.annots.rev, edges.map(|x| x.to_bits()), dims, sx.to_bits(), sy.to_bits()).hash(&mut hs);
             hs.finish()
         };
         let cached = self.band_cache.borrow().get(akey).filter(|c| c.0 == sig).map(|c| c.1.clone());
@@ -3002,7 +2815,8 @@ impl ViewerApp {
                     let pts: Vec<Pos2> = (0..w * h).filter(|i| (dist[*i] as f64) <= lim).map(|i| Pos2::new((i % w) as f32 + 0.5, (i / w) as f32 + 0.5)).collect();
                     annot::Mask::from_points(&pts).edges()
                 };
-                let b = Rc::new(BandOutline { near: ring(self.band_mm), far: ring(self.outer_mm), com: centroid(&vpts) });
+                let _ = &vpts;
+                let b = Rc::new(BandOutline { rings: edges.iter().map(|e| ring(*e)).collect() });
                 let mut c = self.band_cache.borrow_mut();
                 if c.len() > 64 {
                     c.clear();
@@ -3011,29 +2825,89 @@ impl ViewerApp {
                 b
             }
         };
-        for (segs, col) in [(&bo.near, Color32::from_rgba_unmultiplied(120, 190, 255, 190)), (&bo.far, Color32::from_rgba_unmultiplied(70, 120, 220, 190))] {
+        for (ei, segs) in bo.rings.iter().enumerate() {
+            let k = BAND_COLORS[ei.min(NBAND - 1)];
+            let col = Color32::from_rgba_unmultiplied(k.r(), k.g(), k.b(), 200);
             for [a, b] in segs.iter() {
                 painter.line_segment([to_screen(*a), to_screen(*b)], Stroke::new(1.0_f32, col));
             }
         }
-        let com = bo.com;
-        // image-pixel steps per mm along the patient's left (x) and posterior (y) axes
-        let (lx, py) = match g {
-            Some(g) => (
-                Vec2::new((g.row[0] / g.col_sp) as f32, (g.col[0] / g.row_sp) as f32),
-                Vec2::new((g.row[1] / g.col_sp) as f32, (g.col[1] / g.row_sp) as f32),
-            ),
-            None => (Vec2::new(1.0 / sx as f32, 0.0), Vec2::new(0.0, 1.0 / sy as f32)),
+        if let Some(div) = self.bone_divider(vi, idx, akey, dims) {
+            let col = Color32::from_rgb(255, 220, 90);
+            painter.extend(egui::Shape::dashed_line(&[to_screen(div.end_a), to_screen(div.end_p)], Stroke::new(1.8_f32, col), 7.0, 5.0));
+            for (e, lbl) in [(div.end_a, "앞 A"), (div.end_p, "뒤 P")] {
+                let sp = to_screen(e);
+                painter.circle_filled(sp, 5.5, col);
+                painter.circle_stroke(sp, 5.5, Stroke::new(1.0_f32, Color32::BLACK));
+                shadow_text(painter, sp + Vec2::new(9.0, 0.0), Align2::LEFT_CENTER, lbl, 12.0, col);
+            }
+            let c = to_screen(div.com);
+            painter.line_segment([c - Vec2::new(5.0, 0.0), c + Vec2::new(5.0, 0.0)], Stroke::new(1.5_f32, col));
+            painter.line_segment([c - Vec2::new(0.0, 5.0), c + Vec2::new(0.0, 5.0)], Stroke::new(1.5_f32, col));
+            shadow_text(painter, to_screen(div.lt), Align2::CENTER_CENTER, "좌 Lt", 14.0, SIDE_COLORS[0]);
+            shadow_text(painter, to_screen(div.rt), Align2::CENTER_CENTER, "우 Rt", 14.0, SIDE_COLORS[1]);
+        }
+    }
+
+    /// The left/right divider line (anterior/posterior ends and Lt/Rt label points) in image pixels.
+    fn bone_divider(&self, vi: usize, idx: usize, akey: &AKey, dims: (u32, u32)) -> Option<Divider> {
+        let vpts: Vec<Pos2> = self.annots.list(akey).iter().filter(|a| a.tag.role == Role::Vertebra).flat_map(|a| annot::roi_points(&a.shape, dims)).collect();
+        if vpts.is_empty() {
+            return None;
+        }
+        let com = centroid(&vpts);
+        let g = self.views[vi].geoms.get(idx).copied().flatten();
+        let ang = self.bone_div_angle as f64;
+        let (ca, sa) = (ang.cos(), ang.sin());
+        let d = (self.band_edges[2] + 18.0).max(25.0);
+        let lab = self.band_edges[2] + 11.0;
+        let (end_a, end_p, lt, rt) = match g {
+            Some(g) => {
+                let base = g.to_patient(com.x as f64 - 0.5, com.y as f64 - 0.5);
+                let map = |vx: f64, vy: f64| -> Pos2 {
+                    let (x, y) = g.to_pixel([base[0] + vx, base[1] + vy, base[2]]);
+                    Pos2::new(x as f32 + 0.5, y as f32 + 0.5)
+                };
+                // divider dir (A<->P) = (-sin, cos); side axis (patient left) = (cos, sin)
+                (map(sa * d, -ca * d), map(-sa * d, ca * d), map(ca * lab, sa * lab), map(-ca * lab, -sa * lab))
+            }
+            None => {
+                let dir = Vec2::new(-sa as f32, ca as f32);
+                let ax = Vec2::new(ca as f32, sa as f32);
+                (com + dir * d as f32, com - dir * d as f32, com + ax * lab as f32, com - ax * lab as f32)
+            }
         };
-        let half = (self.outer_mm + 40.0) as f32;
-        let col = Color32::from_rgb(255, 215, 90);
-        painter.extend(egui::Shape::dashed_line(&[to_screen(com - lx * half), to_screen(com + lx * half)], Stroke::new(1.2_f32, col), 6.0, 4.0));
-        let c = to_screen(com);
-        painter.line_segment([c - Vec2::new(5.0, 0.0), c + Vec2::new(5.0, 0.0)], Stroke::new(1.5_f32, col));
-        painter.line_segment([c - Vec2::new(0.0, 5.0), c + Vec2::new(0.0, 5.0)], Stroke::new(1.5_f32, col));
-        let o = (self.outer_mm + 6.0) as f32;
-        shadow_text(painter, to_screen(com - py * o), Align2::CENTER_CENTER, "A", 14.0, col);
-        shadow_text(painter, to_screen(com + py * o), Align2::CENTER_CENTER, "P", 14.0, col);
+        Some(Divider { com, end_a, end_p, lt, rt })
+    }
+
+    /// Tilt the divider so one end points at pixel `target`.
+    fn set_divider_angle(&mut self, vi: usize, idx: usize, akey: &AKey, dims: (u32, u32), target: Pos2) {
+        let vpts: Vec<Pos2> = self.annots.list(akey).iter().filter(|a| a.tag.role == Role::Vertebra).flat_map(|a| annot::roi_points(&a.shape, dims)).collect();
+        if vpts.is_empty() {
+            return;
+        }
+        let com = centroid(&vpts);
+        let g = self.views[vi].geoms.get(idx).copied().flatten();
+        let (vx, vy) = match g {
+            Some(g) => {
+                let b = g.to_patient(com.x as f64 - 0.5, com.y as f64 - 0.5);
+                let t = g.to_patient(target.x as f64 - 0.5, target.y as f64 - 0.5);
+                (t[0] - b[0], t[1] - b[1])
+            }
+            None => ((target.x - com.x) as f64, (target.y - com.y) as f64),
+        };
+        if vx.hypot(vy) < 1e-3 {
+            return;
+        }
+        let mut th = (-vx).atan2(vy);
+        while th > std::f64::consts::FRAC_PI_2 {
+            th -= std::f64::consts::PI;
+        }
+        while th < -std::f64::consts::FRAC_PI_2 {
+            th += std::f64::consts::PI;
+        }
+        let lim = 60f64.to_radians();
+        self.bone_div_angle = th.clamp(-lim, lim) as f32;
     }
 
     /// Numeric value of a metric (for graphs): this image's value (R2* hiding applied) or another
@@ -3174,38 +3048,64 @@ impl ViewerApp {
             }
         }
 
-        // 3. bands
+        // 3. distance bands + rotatable left/right divider
         ui.separator();
-        ui.label(RichText::new("3. 뼈 주변 띠").strong());
+        ui.label(RichText::new("3. 거리 띠와 좌우 나눔").strong());
         ui.horizontal(|ui| {
-            ui.label("가까운 띠");
-            ui.add(egui::DragValue::new(&mut self.band_mm).range(2.0..=40.0).speed(0.2).suffix(" mm"));
-            ui.label("바깥 띠 끝");
-            ui.add(egui::DragValue::new(&mut self.outer_mm).range(3.0..=100.0).speed(0.2).suffix(" mm"));
+            ui.label("띠 경계");
+            for (i, name) in ["0.5cm", "1cm", "2cm"].iter().enumerate() {
+                ui.add(egui::DragValue::new(&mut self.band_edges[i]).range(2.0..=80.0).speed(0.2).suffix(" mm")).on_hover_text(format!("{name} 경계"));
+            }
         });
-        if self.outer_mm <= self.band_mm {
-            self.outer_mm = self.band_mm + 1.0;
+        if self.band_edges[1] <= self.band_edges[0] {
+            self.band_edges[1] = self.band_edges[0] + 1.0;
         }
-        ui.checkbox(&mut self.show_bands, "영상에 띠 경계와 앞/뒤 나눔선 표시");
+        if self.band_edges[2] <= self.band_edges[1] {
+            self.band_edges[2] = self.band_edges[1] + 1.0;
+        }
+        ui.horizontal(|ui| {
+            ui.label("좌우 나눔선 기울기");
+            let mut deg = self.bone_div_angle.to_degrees();
+            if ui.add(egui::Slider::new(&mut deg, -60.0..=60.0).suffix("\u{00b0}")).changed() {
+                self.bone_div_angle = deg.to_radians();
+            }
+            if ui.small_button("0\u{00b0}").clicked() {
+                self.bone_div_angle = 0.0;
+            }
+        });
+        ui.checkbox(&mut self.show_bands, "영상에 띠·좌우 나눔선 표시");
+        ui.label(RichText::new("영상의 노란 선 양 끝(A·P)을 마우스로 끌어 좌우를 정확히 나눌 수 있습니다. 거리는 척추뼈 ROI 경계에서 잰 실제 거리입니다.").small().weak());
         let thr_txt = format!("{:.0}", self.r2_threshold(self.bone_vi.min(3)));
         ui.checkbox(&mut self.r2_mask_on, format!("R2* 높은 픽셀(> {thr_txt} 1/s)은 PDFF에서 빼기"))
-            .on_hover_text("분석 패널의 'R2* 높은 곳 가리기'와 같은 설정입니다. 뼈·금속 주변처럼 R2*가 높아 PDFF를 믿기 어려운 픽셀을 뺍니다.");
-        ui.label(
-            RichText::new("근육 ROI가 있으면 띠는 근육 ROI 안쪽만 셉니다 (없으면 띠 전체). 앞/뒤는 척추뼈 ROI 무게중심을 지나는 좌우 방향 선으로 나눕니다.")
-                .small()
-                .weak(),
-        );
+            .on_hover_text("뼈·금속 주변처럼 R2*가 높아 PDFF를 믿기 어려운 픽셀을 뺍니다.");
 
-        // 4. results
+        // 4. which pane to analyse (thick yellow box marks it on screen)
         ui.separator();
         let visible = self.rows * self.cols;
-        let a = self.active;
-        let a_has = self.views[a].stack.iter().any(|k| self.annots.list(k).iter().any(|x| matches!(x.tag.role, Role::Vertebra | Role::Muscle)));
-        if self.is_axial(a) || a_has || self.bone_vi >= visible {
-            self.bone_vi = a;
-        }
-        let vi = self.bone_vi;
-        ui.label(RichText::new(format!("4. 결과 · 창 {} · {}", vi + 1, self.views[vi].title)).strong());
+        ui.horizontal_wrapped(|ui| {
+            ui.label(RichText::new("분석할 창").strong());
+            for pi in 0..visible {
+                let has = self.views[pi].stack.iter().any(|k| self.annots.list(k).iter().any(|x| x.tag.role == Role::Vertebra));
+                let mut t = RichText::new(format!("창 {}", pi + 1));
+                if has {
+                    t = t.color(Color32::from_rgb(255, 215, 40));
+                }
+                if ui.add_enabled(!self.views[pi].stack.is_empty(), egui::SelectableLabel::new(self.bone_pin == Some(pi), t)).on_hover_text("이 창의 영상으로 리포트를 만듭니다 (척추뼈 ROI가 있는 창은 노란 글씨)").clicked() {
+                    self.bone_pin = Some(pi);
+                }
+            }
+            if ui.selectable_label(self.bone_pin.is_none(), "자동").on_hover_text("척추뼈 ROI가 있는 창을 자동으로 고릅니다").clicked() {
+                self.bone_pin = None;
+            }
+        });
+        let vi = match self.bone_pin {
+            Some(pp) if pp < visible && !self.views[pp].stack.is_empty() => pp,
+            _ => (0..visible)
+                .find(|vi| self.views[*vi].stack.iter().any(|k| self.annots.list(k).iter().any(|x| x.tag.role == Role::Vertebra)))
+                .unwrap_or(self.active.min(visible.saturating_sub(1))),
+        };
+        self.bone_vi = vi;
+        ui.label(RichText::new(format!("창 {} · {}", vi + 1, self.views[vi].title)).small().color(Color32::from_rgb(255, 215, 40)));
         if self.views[vi].stack.is_empty() {
             ui.label("영상이 없습니다.");
             return;
@@ -3213,81 +3113,130 @@ impl ViewerApp {
         let n_img = self.views[vi].stack.len();
         let slices: Vec<usize> = (0..n_img).filter(|i| self.annots.list(&self.views[vi].stack[*i]).iter().any(|x| x.tag.role == Role::Vertebra)).collect();
         if slices.is_empty() {
-            ui.label("이 시리즈에 척추뼈 ROI가 없습니다. 1번의 '척추뼈 ROI'로 Axial 영상에 그리세요.");
+            ui.label("이 창의 시리즈에 척추뼈 ROI가 없습니다. 위 '척추뼈 ROI'로 Axial 영상에 그리세요.");
             return;
         }
         let results: Vec<Rc<SliceZones>> = slices.iter().filter_map(|i| self.slice_zones_cached(vi, *i).ok()).collect();
         if results.iter().any(|z| z.note.iter().any(|n| n.contains("불러오는"))) || results.len() < slices.len() {
             ui.ctx().request_repaint_after(std::time::Duration::from_millis(150));
         }
-        let names = self.zone_names();
-        let stat = |v: &[f64]| quant::stats(v, 1.0).map(|s| (s.mean, s.sd, s.n));
         let cur = self.views[vi].index;
         let lv = |l: Option<u8>| l.map(|l| LEVELS[l as usize].to_string()).unwrap_or_else(|| "레벨 미지정".into());
+        let band_labels: Vec<String> = (0..NBAND).map(|b| self.band_label(b)).collect();
+        let st = |v: &[f64]| quant::stats(v, 1.0).map(|s| (s.mean, s.sd, s.n));
+
+        // --- current cut: the intuitive Lt vs Rt report
+        ui.separator();
         match results.iter().find(|z| z.idx == cur) {
             Some(z) => {
-                ui.label(RichText::new(format!("현재 영상 {}/{} · {}", cur + 1, n_img, lv(z.level))).color(Color32::from_rgb(170, 200, 230)));
+                ui.label(RichText::new(format!("현재 영상 {}/{} · {}", cur + 1, n_img, lv(z.level))).size(15.0).strong().color(Color32::from_rgb(255, 215, 40)));
                 for n in &z.note {
                     ui.label(RichText::new(n).small().color(Color32::from_rgb(240, 200, 120)));
                 }
-                if !z.has_muscle {
-                    ui.label(RichText::new("근육 ROI 없음 → 띠 전체로 계산").small().weak());
+                ui.label(RichText::new("근육 지방분율 PDFF(%) — 뼈에서 멀어지는 순서. 숫자가 클수록 지방이 많습니다 (초록=적음, 빨강=많음).").small().weak());
+                ui.add_space(2.0);
+                egui::Grid::new("hcur").spacing([6.0, 3.0]).show(ui, |ui| {
+                    ui.label("");
+                    for b in &band_labels {
+                        ui.label(RichText::new(b).small().strong());
+                    }
+                    ui.end_row();
+                    for side in 0..2 {
+                        ui.label(RichText::new(side_name(side)).strong().color(SIDE_COLORS[side]));
+                        for b in 0..NBAND {
+                            match z.pdff_mean(side, b) {
+                                Some(v) => {
+                                    ui.label(RichText::new(format!("{v:.1}")).strong().color(Color32::BLACK).background_color(pdff_heat(v)));
+                                }
+                                None => {
+                                    ui.label(RichText::new("–").weak());
+                                }
+                            }
+                        }
+                        ui.end_row();
+                    }
+                    ui.label(RichText::new("좌−우").small().strong());
+                    for b in 0..NBAND {
+                        match (z.pdff_mean(0, b), z.pdff_mean(1, b)) {
+                            (Some(l), Some(r)) => {
+                                let d = l - r;
+                                let col = if d.abs() < 1.0 { Color32::GRAY } else if d > 0.0 { SIDE_COLORS[0] } else { SIDE_COLORS[1] };
+                                ui.label(RichText::new(format!("{d:+.1}")).small().color(col));
+                            }
+                            _ => {
+                                ui.label(RichText::new("–").weak().small());
+                            }
+                        }
+                    }
+                    ui.end_row();
+                });
+                let cats = band_labels.clone();
+                let series = vec![("좌 Lt".to_string(), SIDE_COLORS[0]), ("우 Rt".to_string(), SIDE_COLORS[1])];
+                let vals: Vec<Vec<Option<(f64, f64, usize)>>> = (0..NBAND).map(|b| vec![st(&z.pdff[b]), st(&z.pdff[NBAND + b])]).collect();
+                bar_chart(ui, "PDFF (%) · 현재 영상 좌/우", "%", &cats, &series, &vals, None);
+                let overall = |side: usize| -> Option<f64> {
+                    let all: Vec<f64> = (0..NBAND).flat_map(|b| z.pdff[side * NBAND + b].clone()).collect();
+                    quant::stats(&all, 1.0).map(|s| s.mean)
+                };
+                if let (Some(l), Some(r)) = (overall(0), overall(1)) {
+                    let diff = (l - r).abs();
+                    let msg = if diff < 1.5 {
+                        format!("좌·우 근육 지방량이 비슷합니다 (좌 {l:.1}% · 우 {r:.1}%).")
+                    } else {
+                        let name = if l >= r { "좌측" } else { "우측" };
+                        format!("{name} 근육에 지방이 더 많습니다 (좌 {l:.1}% vs 우 {r:.1}%, 차이 {diff:.1}%p).")
+                    };
+                    ui.label(RichText::new(msg).strong());
                 }
-                let cats: Vec<String> = names.to_vec();
-                let pd: Vec<Vec<Option<(f64, f64, usize)>>> = (0..NZ).map(|i| vec![stat(&z.pdff[i])]).collect();
-                let r2: Vec<Vec<Option<(f64, f64, usize)>>> = (0..NZ).map(|i| vec![stat(&z.r2[i])]).collect();
-                bar_chart(ui, "PDFF (%) · 현재 영상", "%", &cats, &[("PDFF".into(), Color32::GRAY)], &pd, Some(&ZONE_COLORS));
-                bar_chart(ui, "R2* (1/s) · 현재 영상", "1/s", &cats, &[("R2*".into(), Color32::GRAY)], &r2, Some(&ZONE_COLORS));
+                if let Some(s2) = quant::stats(&z.vert_pdff, 1.0) {
+                    ui.label(RichText::new(format!("척추뼈(참고): PDFF {:.1}%", s2.mean)).small().weak());
+                }
                 let dropped: usize = z.dropped.iter().sum();
                 if dropped > 0 {
                     ui.label(RichText::new(format!("R2* 가림으로 PDFF에서 뺀 픽셀 {dropped}개")).small().weak());
                 }
+                egui::CollapsingHeader::new(RichText::new("R2* (1/s) · 현재 영상 좌/우").small()).default_open(false).show(ui, |ui| {
+                    let valsr: Vec<Vec<Option<(f64, f64, usize)>>> = (0..NBAND).map(|b| vec![st(&z.r2[b]), st(&z.r2[NBAND + b])]).collect();
+                    bar_chart(ui, "R2* (1/s)", "1/s", &cats, &series, &valsr, None);
+                });
             }
             None => {
-                ui.label(RichText::new("현재 영상에는 척추뼈 ROI가 없습니다. 아래는 그린 슬라이스 전체 요약입니다.").small().weak());
+                ui.label(RichText::new("현재 영상에는 척추뼈 ROI가 없습니다. 아래 목록에서 다른 영상을 고르거나, 이 영상에 척추뼈 ROI를 그리세요.").color(Color32::from_rgb(240, 200, 120)));
             }
         }
 
-        // per level (pixels of all slices of that level pooled)
-        let mut by_level: std::collections::BTreeMap<u8, (Vec<Vec<f64>>, Vec<Vec<f64>>)> = Default::default();
-        for z in &results {
-            let e = by_level.entry(z.level.unwrap_or(u8::MAX)).or_insert_with(|| (vec![vec![]; NZ], vec![vec![]; NZ]));
-            for i in 0..NZ {
-                e.0[i].extend_from_slice(&z.pdff[i]);
-                e.1[i].extend_from_slice(&z.r2[i]);
-            }
-        }
-        let cats: Vec<String> = by_level.keys().map(|l| if *l == u8::MAX { "미지정".to_string() } else { LEVELS[*l as usize].to_string() }).collect();
-        let series: Vec<(String, Color32)> = names.iter().cloned().zip(ZONE_COLORS).collect();
-        let pd: Vec<Vec<Option<(f64, f64, usize)>>> = by_level.values().map(|(p, _)| p.iter().map(|v| stat(v)).collect()).collect();
-        let r2: Vec<Vec<Option<(f64, f64, usize)>>> = by_level.values().map(|(_, r)| r.iter().map(|v| stat(v)).collect()).collect();
-        ui.add_space(4.0);
-        ui.label(RichText::new(format!("레벨별 요약 (슬라이스 {}장의 픽셀을 합쳐 계산)", results.len())).strong());
-        bar_chart(ui, "레벨별 PDFF (%)", "%", &cats, &series, &pd, None);
-        bar_chart(ui, "레벨별 R2* (1/s)", "1/s", &cats, &series, &r2, None);
-
-        // per slice table
+        // --- per slice / per level (collapsible)
         let mut jump: Option<usize> = None;
-        egui::CollapsingHeader::new(RichText::new("슬라이스별 수치 (PDFF % / R2* 1/s 평균)").strong()).default_open(true).show(ui, |ui| {
+        egui::CollapsingHeader::new(RichText::new("슬라이스별 · 레벨별 요약").strong()).default_open(false).show(ui, |ui| {
+            let mut by_level: std::collections::BTreeMap<u8, [Vec<f64>; 2]> = Default::default();
+            for z in &results {
+                let e = by_level.entry(z.level.unwrap_or(u8::MAX)).or_default();
+                for b in 0..NBAND {
+                    e[0].extend_from_slice(&z.pdff[b]);
+                    e[1].extend_from_slice(&z.pdff[NBAND + b]);
+                }
+            }
+            let cats: Vec<String> = by_level.keys().map(|l| if *l == u8::MAX { "미지정".into() } else { LEVELS[*l as usize].to_string() }).collect();
+            let series = vec![("좌 Lt".to_string(), SIDE_COLORS[0]), ("우 Rt".to_string(), SIDE_COLORS[1])];
+            let vals: Vec<Vec<Option<(f64, f64, usize)>>> = by_level.values().map(|e| vec![st(&e[0]), st(&e[1])]).collect();
+            bar_chart(ui, "레벨별 근육 PDFF (%) 좌/우", "%", &cats, &series, &vals, None);
             egui::ScrollArea::horizontal().id_salt("bone_table").show(ui, |ui| {
                 egui::Grid::new("bone_grid").striped(true).spacing([8.0, 3.0]).show(ui, |ui| {
                     ui.label(RichText::new("영상").small().strong());
                     ui.label(RichText::new("레벨").small().strong());
-                    for (i, n) in names.iter().enumerate() {
-                        ui.label(RichText::new(n).small().strong().color(ZONE_COLORS[i]));
-                    }
+                    ui.label(RichText::new("좌 평균").small().strong().color(SIDE_COLORS[0]));
+                    ui.label(RichText::new("우 평균").small().strong().color(SIDE_COLORS[1]));
                     ui.end_row();
                     for z in &results {
                         let txt = format!("{}{}", z.idx + 1, if z.idx == cur { " ◀" } else { "" });
-                        if ui.small_button(txt).on_hover_text("이 영상으로 이동").clicked() {
+                        if ui.small_button(txt).clicked() {
                             jump = Some(z.idx);
                         }
                         ui.label(RichText::new(lv(z.level)).small().color(Role::Level.color()));
-                        for i in 0..NZ {
-                            let p = quant::stats(&z.pdff[i], 1.0).map(|s| format!("{:.1}", s.mean)).unwrap_or_else(|| "–".into());
-                            let r = quant::stats(&z.r2[i], 1.0).map(|s| format!("{:.0}", s.mean)).unwrap_or_else(|| "–".into());
-                            ui.label(RichText::new(format!("{p} / {r}")).small());
-                        }
+                        let lm = quant::stats(&(0..NBAND).flat_map(|b| z.pdff[b].clone()).collect::<Vec<_>>(), 1.0).map(|s| format!("{:.1}", s.mean)).unwrap_or("–".into());
+                        let rm = quant::stats(&(0..NBAND).flat_map(|b| z.pdff[NBAND + b].clone()).collect::<Vec<_>>(), 1.0).map(|s| format!("{:.1}", s.mean)).unwrap_or("–".into());
+                        ui.label(RichText::new(lm).small());
+                        ui.label(RichText::new(rm).small());
                         ui.end_row();
                     }
                 });
@@ -3301,29 +3250,23 @@ impl ViewerApp {
 
         // export
         let title = self.views[vi].title.clone();
-        let mut csv = String::from("\u{feff}series,slice,level,zone,pixels,area_mm2,pdff_mean,pdff_sd,pdff_median,r2star_mean,r2star_sd,r2star_median,pdff_pixels_removed_by_r2star\n");
-        let mut text = format!("{title}\nBone ROI · 가까운 띠 0–{:.0} mm, 바깥 띠 {:.0}–{:.0} mm{}\n", self.band_mm, self.band_mm, self.outer_mm, if self.r2_mask_on { format!(", R2*>{thr_txt} 1/s PDFF 제외") } else { String::new() });
-        let f = |v: Option<quant::Stats>| -> (String, String, String) {
-            v.map(|s| (format!("{:.2}", s.mean), format!("{:.2}", s.sd), format!("{:.2}", s.median))).unwrap_or_default()
-        };
+        let edges = self.band_edges;
+        let mut csv = String::from("\u{feff}series,slice,level,side,band,pixels,area_mm2,pdff_mean,pdff_sd,pdff_median,r2star_mean,r2star_sd,r2star_median,pdff_removed\n");
+        let mut text = format!("{title}\nBone ROI · 거리 띠 0–{:.1}/{:.1}/{:.1} cm · 좌우 기울기 {:.0}°{}\n", edges[0] / 10.0, edges[1] / 10.0, edges[2] / 10.0, self.bone_div_angle.to_degrees(), if self.r2_mask_on { format!(" · R2*>{thr_txt} 제외") } else { String::new() });
+        let f = |v: Option<quant::Stats>| -> (String, String, String) { v.map(|s| (format!("{:.2}", s.mean), format!("{:.2}", s.sd), format!("{:.2}", s.median))).unwrap_or_default() };
         for z in &results {
             text += &format!("영상 {} · {}\n", z.idx + 1, lv(z.level));
-            for i in 0..NZ {
-                let (pm, ps, pmed) = f(quant::stats(&z.pdff[i], 1.0));
-                let (rm, rs, rmed) = f(quant::stats(&z.r2[i], 1.0));
-                let n = z.pdff[i].len().max(z.r2[i].len());
-                csv += &format!("\"{title}\",{},{},\"{}\",{n},{:.1},{pm},{ps},{pmed},{rm},{rs},{rmed},{}\n", z.idx + 1, lv(z.level), names[i], z.area_mm2[i], z.dropped[i]);
-                if !pm.is_empty() || !rm.is_empty() {
-                    text += &format!("  {}: PDFF {pm} ± {ps} %, R2* {rm} ± {rs} 1/s (n={n})\n", names[i]);
+            for side in 0..2 {
+                for b in 0..NBAND {
+                    let zi = side * NBAND + b;
+                    let (pm, ps, pmed) = f(quant::stats(&z.pdff[zi], 1.0));
+                    let (rm, rs, rmed) = f(quant::stats(&z.r2[zi], 1.0));
+                    let n = z.pdff[zi].len().max(z.r2[zi].len());
+                    csv += &format!("\"{title}\",{},{},{},\"{}\",{n},{:.1},{pm},{ps},{pmed},{rm},{rs},{rmed},{}\n", z.idx + 1, lv(z.level), side_name(side), band_labels[b], z.area_mm2[zi], z.dropped[zi]);
+                    if !pm.is_empty() {
+                        text += &format!("  {} {}: PDFF {pm} ± {ps} % (n={n})\n", side_name(side), band_labels[b]);
+                    }
                 }
-            }
-        }
-        for (l, (p, r)) in &by_level {
-            let ls = if *l == u8::MAX { "레벨 미지정".to_string() } else { LEVELS[*l as usize].to_string() };
-            for i in 0..NZ {
-                let (pm, ps, pmed) = f(quant::stats(&p[i], 1.0));
-                let (rm, rs, rmed) = f(quant::stats(&r[i], 1.0));
-                csv += &format!("\"{title}\",all,{ls},\"{}\",{},,{pm},{ps},{pmed},{rm},{rs},{rmed},\n", names[i], p[i].len().max(r[i].len()));
             }
         }
         ui.horizontal(|ui| {
@@ -3343,23 +3286,20 @@ impl ViewerApp {
             }
         });
         ui.add_space(6.0);
-        ui.label(
-            RichText::new("자동 분류(레벨·Rt/Lt·앞/뒤)는 1차 추정입니다. 분석 패널의 ROI별 분류 칸에서 고칠 수 있습니다.")
-                .small()
-                .color(Color32::from_rgb(240, 200, 120)),
-        );
+        ui.label(RichText::new("자동 분류(레벨·좌우)는 1차 추정입니다. 좌우 나눔선 기울기로 정확히 맞출 수 있습니다.").small().color(Color32::from_rgb(240, 200, 120)));
     }
 
     fn quant_panel(&mut self, ui: &mut egui::Ui) {
         let a = self.active;
         ui.horizontal(|ui| {
-            ui.heading("📊 정량 분석");
+            ui.heading("📊 Muscle analysis");
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if ui.small_button("✖").on_hover_text("패널 닫기 (Q)").clicked() {
                     self.show_quant = false;
                 }
             });
         });
+        ui.label(RichText::new("정량 분석 · PDFF·R2*·HU의 ROI 수치와 그래프").small().weak());
         let Some(img) = self.current_image(a) else {
             ui.label("선택된 화면에 영상이 없습니다.");
             return;
@@ -3864,7 +3804,7 @@ impl ViewerApp {
             }
             bl.push(format!("확대 : {:.0}%", v.zoom * 100.0));
             if let Some(h) = hover {
-                bl.push(h);
+                bl.extend(h.lines().map(|l| l.to_string()));
             }
             let fi = v.current().map(|c| c.1).unwrap_or(0);
             if img.frames.len() > 1 {
@@ -4065,7 +4005,7 @@ const REGULATORY_NOTES: &[(&str, &str)] = &[
     ),
     (
         "7. 분석 기능은 분리된 모듈입니다",
-        "컬러 맵, 정량 분석 패널, R2* 가림, 새로 계산하는 지표, 다른 시리즈 ROI 연동은 모두 '분석 모듈'에 들어 있습니다. 보기 메뉴에서 끄면 일반 PACS 뷰어(영상 표시·W/L·길이·각도·ROI 평균 등 기본 측정)로만 동작하고, 분석 모듈을 아예 빼고 만든 기본 뷰어판도 만들 수 있습니다. 인증·허가는 기본 뷰어를 대상으로 하고, 분석 모듈은 연구용 또는 별도 허가 대상으로 나누어 관리할 수 있습니다. 켜고 끈 기록은 접속 기록(audit-log)에 남습니다.",
+        "컬러 맵, 정량 분석 패널, R2* 가림, 새로 계산하는 지표, 다른 시리즈 ROI 연동, Bone ROI, Hematoma analysis는 모두 '분석 모듈'에 들어 있습니다. 리본의 [보기] 탭에서 끄면 일반 PACS 뷰어(영상 표시·W/L·길이·각도·ROI 평균 등 기본 측정)로만 동작하고, 분석 모듈을 아예 빼고 만든 기본 뷰어판도 만들 수 있습니다. 인증·허가는 기본 뷰어를 대상으로 하고, 분석 모듈은 연구용 또는 별도 허가 대상으로 나누어 관리할 수 있습니다. 켜고 끈 기록은 접속 기록(audit-log)에 남습니다.",
     ),
     (
         "6. 'PACS 인증'과 보험 관련 기준은 별개입니다",
@@ -4078,6 +4018,13 @@ fn fmt_stats(st: &quant::Stats, unit: &str) -> String {
         "{:.1} ± {:.1} {unit}   (중앙값 {:.1}, 범위 {:.1}–{:.1}, n={})",
         st.mean, st.sd, st.median, st.min, st.max, st.n
     )
+}
+
+/// Heat colour for a PDFF value: green (little fat) → yellow → red (a lot), scaled 0–40 %.
+fn pdff_heat(v: f64) -> Color32 {
+    let t = (v / 40.0).clamp(0.0, 1.0) as f32;
+    let (r, g) = if t < 0.5 { ((t * 2.0 * 235.0) as u8, 200) } else { (235, (200.0 * (1.0 - (t - 0.5) * 2.0)) as u8) };
+    Color32::from_rgb(r.max(80), g.max(60), 70)
 }
 
 fn centroid(pts: &[Pos2]) -> Pos2 {
@@ -4212,7 +4159,7 @@ fn tag_editor(ui: &mut egui::Ui, salt: u64, tag: &mut RoiTag, e: &EffTag) -> boo
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing.x = 4.0;
         egui::ComboBox::from_id_salt(("role", salt)).width(76.0).selected_text(RichText::new(tag.role.name()).color(tag.role.color())).show_ui(ui, |ui| {
-            for r in [Role::General, Role::Vertebra, Role::Muscle, Role::Level] {
+            for r in [Role::General, Role::Vertebra, Role::Muscle, Role::Level, Role::Reference, Role::Hematoma] {
                 ui.selectable_value(&mut tag.role, r, RichText::new(r.name()).color(r.color()));
             }
         });
@@ -4300,6 +4247,8 @@ impl eframe::App for ViewerApp {
             eframe::set_value(storage, "analysis_on", &self.analysis_on);
             eframe::set_value(storage, "r2_mask_on", &self.r2_mask_on);
             eframe::set_value(storage, "r2_mask_thr", &self.r2_mask_thr);
+            eframe::set_value(storage, "ribbon_tab", &self.ribbon_tab.to_u8());
+            eframe::set_value(storage, "ribbon_collapsed", &self.ribbon_collapsed);
         }
     }
 
@@ -4310,7 +4259,7 @@ impl eframe::App for ViewerApp {
         if let Some(path) = self.screenshot.clone() {
             ctx.request_repaint();
             // wait for folders given on the command line to be read and shown
-            let busy = self.lib.scanning > 0 || !self.pick.is_empty() || self.test_roi || self.test_bone;
+            let busy = self.lib.scanning > 0 || !self.pick.is_empty() || self.test_roi || self.test_bone || self.test_hema || self.test_auto;
             if busy {
                 self.shot_ready_at = self.frame_count + 90;
             }
@@ -4414,16 +4363,53 @@ impl eframe::App for ViewerApp {
         if self.test_bone && self.pick.is_empty() && self.lib.scanning == 0 {
             self.place_test_bone();
         }
+        if self.test_auto && self.pick.is_empty() && self.lib.scanning == 0 && !self.lib.has_demo() {
+            let a = self.active;
+            self.show_tissue = true;
+            self.show_bone = true;
+            self.select_tab(RibbonTab::Muscle);
+            self.auto_segment(a);
+            // retry across frames until the PDFF partner has decoded and ROIs were created
+            if let Some(k) = self.views[a].current().cloned() {
+                if self.annots.list(&k).iter().any(|x| matches!(x.tag.role, Role::Vertebra | Role::Muscle)) {
+                    self.test_auto = false;
+                }
+            }
+            ctx.request_repaint();
+        }
+        if let Some(t) = self.start_tab.take() {
+            self.select_tab(RibbonTab::from_u8(t));
+        }
+        if self.test_hema && self.pick.is_empty() && self.lib.scanning == 0 && !self.lib.has_demo() {
+            self.test_hema = false;
+            self.hema_autopick();
+            self.hema_side_by_side();
+            self.hema_scope_roi = false;
+            // DV_TEST_HEMA="hx0,hy0,hx1,hy1;rx0,ry0,rx1,ry1": hematoma and reference ellipses on
+            // pane 1 as fractions of the image; the result is then limited to the hematoma ROI
+            if let Ok(spec) = std::env::var("DV_TEST_HEMA") {
+                let boxes: Vec<Vec<f32>> = spec.split(';').map(|b| b.split(',').filter_map(|x| x.trim().parse().ok()).collect()).collect();
+                let g = self.views[0].geoms.get(self.views[0].index).copied().flatten();
+                if let (Some(k), Some(g)) = (self.views[0].current().cloned(), g) {
+                    let (w, h) = (g.cols as f32, g.rows as f32);
+                    for (b, role) in boxes.iter().zip([Role::Hematoma, Role::Reference]) {
+                        if b.len() == 4 {
+                            let tag = RoiTag { role, ..Default::default() };
+                            self.annots.add_tagged(k.clone(), Shape::Ellipse(Pos2::new(b[0] * w, b[1] * h), Pos2::new(b[2] * w, b[3] * h)), tag);
+                        }
+                    }
+                    self.annots.selected = None;
+                    self.hema_scope_roi = true;
+                }
+            }
+            self.select_tab(RibbonTab::Hematoma);
+            self.show_hema_table = std::env::var("DV_TEST_HEMA_TABLE").is_ok();
+        }
         self.keyboard(ctx);
 
-        egui::TopBottomPanel::top("menubar").show(ctx, |ui| {
-            self.menu_bar(ui, ctx);
-        });
-
-        egui::TopBottomPanel::top("toolbar").show(ctx, |ui| {
-            ui.add_space(3.0);
-            self.toolbar(ui, ctx);
-            ui.add_space(3.0);
+        egui::TopBottomPanel::top("ribbon").frame(egui::Frame::none().fill(ribbon::TAB_BG).inner_margin(egui::Margin { left: 0.0, right: 0.0, top: 4.0, bottom: 0.0 })).show(ctx, |ui| {
+            ui.spacing_mut().item_spacing.y = 0.0;
+            self.ribbon(ui, ctx);
         });
 
         egui::TopBottomPanel::bottom("status").show(ctx, |ui| {
@@ -4441,7 +4427,7 @@ impl eframe::App for ViewerApp {
                     ui.label(RichText::new(format!("메모리 {} MB", self.dec.memory_used() / (1024 * 1024))).weak());
                     if self.analysis() {
                         ui.label(RichText::new("분석 모듈 켜짐 (연구용)").small().color(Color32::from_rgb(255, 170, 90)))
-                            .on_hover_text("보기 메뉴에서 끌 수 있습니다");
+                            .on_hover_text("리본의 [보기] 탭에서 끌 수 있습니다");
                     } else {
                         ui.label(RichText::new("기본 뷰어 모드").small().color(Color32::from_rgb(130, 200, 140)));
                     }
@@ -4458,15 +4444,24 @@ impl eframe::App for ViewerApp {
             });
         }
 
+        // right-hand panels follow the analysis chosen in the ribbon (Muscle / Hematoma)
+        let muscle_ctx = self.panel_ctx == PanelCtx::Muscle;
+        if self.show_hema && self.analysis() && !muscle_ctx {
+            egui::SidePanel::right("hema").resizable(true).default_width(380.0).min_width(290.0).show(ctx, |ui| {
+                egui::ScrollArea::vertical().id_salt("hema_scroll").auto_shrink([false, false]).show(ui, |ui| {
+                    self.hema_panel(ui);
+                });
+            });
+        }
         // shown first so it sits at the far right, to the right of the analysis panel
-        if self.show_bone && self.analysis() {
+        if self.show_bone && self.analysis() && muscle_ctx {
             egui::SidePanel::right("bone").resizable(true).default_width(390.0).min_width(280.0).show(ctx, |ui| {
                 egui::ScrollArea::vertical().id_salt("bone_scroll").auto_shrink([false, false]).show(ui, |ui| {
                     self.bone_panel(ui);
                 });
             });
         }
-        if self.show_quant && self.analysis() {
+        if self.show_quant && self.analysis() && muscle_ctx {
             egui::SidePanel::right("quant").resizable(true).default_width(330.0).min_width(260.0).show(ctx, |ui| {
                 egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
                     self.quant_panel(ui);
@@ -4484,6 +4479,9 @@ impl eframe::App for ViewerApp {
         self.text_prompt_window(ctx);
         self.help_window(ctx);
         self.reg_window(ctx);
+        if self.analysis() {
+            self.hema_table_window(ctx);
+        }
 
         egui::CentralPanel::default().frame(egui::Frame::none().fill(Color32::BLACK)).show(ctx, |ui| {
             let full = ui.max_rect();

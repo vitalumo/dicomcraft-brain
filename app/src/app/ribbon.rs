@@ -1,0 +1,892 @@
+//! Office-style ribbon: a row of tabs (with the blue "파일" tab that opens the file menu) over a
+//! band of labelled groups. Large buttons for the main commands, small ones stacked three high.
+//! Double-click a tab (or the ▴ button) to fold the band away.
+
+use super::*;
+use crate::hematoma::Class;
+use egui::{PopupCloseBehavior, Ui};
+
+pub(super) const ACCENT: Color32 = Color32::from_rgb(64, 140, 230);
+pub(super) const TAB_BG: Color32 = Color32::from_rgb(22, 24, 28);
+const BODY_BG: Color32 = Color32::from_rgb(38, 42, 48);
+const SEP: Color32 = Color32::from_rgb(64, 68, 76);
+const CONTENT_H: f32 = 62.0;
+const CAPTION_H: f32 = 16.0;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum RibbonTab {
+    Home,
+    Measure,
+    Muscle,
+    Hematoma,
+    Tissue,
+    View,
+}
+
+impl RibbonTab {
+    pub fn label(self) -> &'static str {
+        match self {
+            RibbonTab::Home => "홈",
+            RibbonTab::Measure => "측정",
+            RibbonTab::Muscle => "Muscle analysis",
+            RibbonTab::Hematoma => "Hematoma analysis",
+            RibbonTab::Tissue => "CT·조직 분석",
+            RibbonTab::View => "보기",
+        }
+    }
+    pub fn to_u8(self) -> u8 {
+        self as u8
+    }
+    pub fn from_u8(v: u8) -> RibbonTab {
+        [RibbonTab::Home, RibbonTab::Measure, RibbonTab::Muscle, RibbonTab::Hematoma, RibbonTab::Tissue, RibbonTab::View].get(v as usize).copied().unwrap_or(RibbonTab::Home)
+    }
+    fn is_analysis(self) -> bool {
+        matches!(self, RibbonTab::Muscle | RibbonTab::Hematoma | RibbonTab::Tissue)
+    }
+}
+
+/// Which analysis the right-hand panels belong to.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum PanelCtx {
+    Muscle,
+    Hematoma,
+}
+
+// ------------------------------------------------------------------------------------------
+// Widgets
+// ------------------------------------------------------------------------------------------
+
+fn text_w(ui: &Ui, s: &str, size: f32) -> f32 {
+    ui.fonts(|f| f.layout_no_wrap(s.to_string(), FontId::proportional(size), Color32::WHITE).size().x)
+}
+
+/// Large button: icon above a label (one or two lines, split with '\n').
+fn big(ui: &mut Ui, icon: &str, label: &str, on: bool, tip: &str) -> egui::Response {
+    big_ex(ui, icon, label, on, true, tip)
+}
+
+/// A label ending in " ▾" marks a drop-down: the marker is drawn as a small triangle
+/// (the ▾ glyph is not in the proportional fonts).
+fn split_drop(label: &str) -> (&str, bool) {
+    match label.strip_suffix(" ▾") {
+        Some(l) => (l, true),
+        None => (label, false),
+    }
+}
+
+fn drop_mark(p: &egui::Painter, at: Pos2, col: Color32) {
+    p.add(egui::Shape::convex_polygon(vec![at + Vec2::new(-3.5, -1.5), at + Vec2::new(3.5, -1.5), at + Vec2::new(0.0, 2.5)], col, Stroke::NONE));
+}
+
+fn big_ex(ui: &mut Ui, icon: &str, label: &str, on: bool, enabled: bool, tip: &str) -> egui::Response {
+    let (label, drop) = split_drop(label);
+    let lw = label.lines().map(|l| text_w(ui, l, 12.0)).fold(0.0, f32::max) + if drop { 12.0 } else { 0.0 };
+    let w = (lw + 14.0).max(50.0);
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, CONTENT_H), if enabled { Sense::click() } else { Sense::hover() });
+    let p = ui.painter();
+    let fg = if enabled { ui.visuals().text_color() } else { ui.visuals().weak_text_color() };
+    if on {
+        p.rect(rect.shrink(1.0), 4.0, ACCENT.gamma_multiply(0.28), Stroke::new(1.0_f32, ACCENT));
+    } else if enabled && resp.hovered() {
+        p.rect_filled(rect.shrink(1.0), 4.0, Color32::from_white_alpha(16));
+    }
+    let icon_size = if icon.chars().count() > 1 && icon.is_ascii() { 17.0 } else { 22.0 };
+    p.text(rect.center_top() + Vec2::new(0.0, 19.0), Align2::CENTER_CENTER, icon, FontId::proportional(icon_size), if on { Color32::WHITE } else { fg });
+    let shift = if drop { -6.0 } else { 0.0 };
+    for (i, l) in label.lines().enumerate() {
+        let c = rect.center_top() + Vec2::new(shift, 40.0 + i as f32 * 13.0);
+        p.text(c, Align2::CENTER_CENTER, l, FontId::proportional(12.0), fg);
+        if drop && i + 1 == label.lines().count() {
+            drop_mark(p, c + Vec2::new(text_w(ui, l, 12.0) / 2.0 + 8.0, 0.0), fg);
+        }
+    }
+    if tip.is_empty() { resp } else { resp.on_hover_text(tip) }
+}
+
+/// Small button: icon and label on one row.
+fn small(ui: &mut Ui, icon: &str, label: &str, on: bool, tip: &str) -> egui::Response {
+    let (label, drop) = split_drop(label);
+    let w = text_w(ui, label, 12.0) + if icon.is_empty() { 12.0 } else { 30.0 } + if drop { 12.0 } else { 0.0 };
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, 20.0), Sense::click());
+    let p = ui.painter();
+    let fg = ui.visuals().text_color();
+    if on {
+        p.rect(rect, 3.0, ACCENT.gamma_multiply(0.28), Stroke::new(1.0_f32, ACCENT));
+    } else if resp.hovered() {
+        p.rect_filled(rect, 3.0, Color32::from_white_alpha(16));
+    }
+    let mut x = rect.left() + 6.0;
+    if !icon.is_empty() {
+        p.text(Pos2::new(x + 8.0, rect.center().y), Align2::CENTER_CENTER, icon, FontId::proportional(14.0), fg);
+        x += 20.0;
+    }
+    p.text(Pos2::new(x, rect.center().y), Align2::LEFT_CENTER, label, FontId::proportional(12.0), fg);
+    if drop {
+        drop_mark(p, Pos2::new(rect.right() - 9.0, rect.center().y), fg);
+    }
+    if tip.is_empty() { resp } else { resp.on_hover_text(tip) }
+}
+
+/// A button that opens a drop-down below it.
+fn dropdown<R>(ui: &mut Ui, id: &str, resp: egui::Response, add: impl FnOnce(&mut Ui) -> R) -> Option<R> {
+    let pid = ui.make_persistent_id(("ribbon-pop", id));
+    if resp.clicked() {
+        ui.memory_mut(|m| m.toggle_popup(pid));
+    }
+    egui::popup_below_widget(ui, pid, &resp, PopupCloseBehavior::CloseOnClickOutside, |ui| {
+        ui.set_min_width(200.0);
+        add(ui)
+    })
+}
+
+fn close_popup(ui: &mut Ui) {
+    ui.memory_mut(|m| m.close_popup());
+}
+
+/// A column of small widgets (up to three rows), top-aligned.
+fn column(ui: &mut Ui, add: impl FnOnce(&mut Ui)) {
+    ui.vertical(|ui| {
+        ui.spacing_mut().item_spacing.y = 1.0;
+        add(ui);
+    });
+}
+
+/// A labelled group of the ribbon, followed by a separator line.
+fn group(ui: &mut Ui, caption: &str, add: impl FnOnce(&mut Ui)) {
+    let cw = text_w(ui, caption, 11.0) + 8.0;
+    let r = ui
+        .vertical(|ui| {
+            ui.spacing_mut().item_spacing.y = 0.0;
+            let c = ui
+                .horizontal_top(|ui| {
+                    ui.spacing_mut().item_spacing.x = 6.0;
+                    ui.set_min_height(CONTENT_H);
+                    add(ui);
+                })
+                .response
+                .rect;
+            let (cap, _) = ui.allocate_exact_size(Vec2::new(c.width().max(cw), CAPTION_H), Sense::hover());
+            ui.painter().text(cap.center(), Align2::CENTER_CENTER, caption, FontId::proportional(11.0), ui.visuals().weak_text_color());
+        })
+        .response
+        .rect;
+    ui.add_space(6.0);
+    let x = ui.cursor().min.x;
+    ui.painter().line_segment([Pos2::new(x, r.top() + 4.0), Pos2::new(x, r.bottom() - 2.0)], Stroke::new(1.0_f32, SEP));
+    ui.add_space(7.0);
+}
+
+/// A tab of the tab row.
+fn tab(ui: &mut Ui, label: &str, selected: bool) -> egui::Response {
+    let w = text_w(ui, label, 13.0) + 26.0;
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, 28.0), Sense::click());
+    let p = ui.painter();
+    if selected {
+        p.rect_filled(Rect::from_min_max(rect.min + Vec2::new(0.0, 3.0), rect.max), egui::Rounding { nw: 4.0, ne: 4.0, sw: 0.0, se: 0.0 }, BODY_BG);
+    } else if resp.hovered() {
+        p.rect_filled(rect.shrink2(Vec2::new(0.0, 3.0)), 4.0, Color32::from_white_alpha(12));
+    }
+    let col = if selected { Color32::WHITE } else { ui.visuals().text_color() };
+    p.text(rect.center() + Vec2::new(0.0, 1.0), Align2::CENTER_CENTER, label, FontId::proportional(13.0), col);
+    if selected {
+        let tw = text_w(ui, label, 13.0);
+        let y = rect.bottom() - 3.0;
+        p.line_segment([Pos2::new(rect.center().x - tw / 2.0, y), Pos2::new(rect.center().x + tw / 2.0, y)], Stroke::new(2.5_f32, ACCENT));
+    }
+    resp
+}
+
+impl ViewerApp {
+    pub(super) fn ribbon(&mut self, ui: &mut Ui, ctx: &egui::Context) {
+        if self.ribbon_tab.is_analysis() && !self.analysis() {
+            self.ribbon_tab = RibbonTab::Home;
+        }
+        // --- tab row
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 2.0;
+            ui.add_space(4.0);
+            let file = egui::Button::new(RichText::new("파일").color(Color32::WHITE).strong()).fill(ACCENT).min_size(Vec2::new(58.0, 24.0));
+            egui::menu::menu_custom_button(ui, file, |ui| {
+                ui.set_min_width(240.0);
+                self.file_menu(ui, ctx);
+            });
+            ui.add_space(6.0);
+            let tabs: Vec<RibbonTab> = [RibbonTab::Home, RibbonTab::Measure, RibbonTab::Muscle, RibbonTab::Hematoma, RibbonTab::Tissue, RibbonTab::View]
+                .into_iter()
+                .filter(|t| !t.is_analysis() || self.analysis())
+                .collect();
+            for t in tabs {
+                let r = tab(ui, t.label(), self.ribbon_tab == t && !self.ribbon_collapsed);
+                let r = match t {
+                    RibbonTab::Muscle => r.on_hover_text("지방분율(PDFF)·R2*, 척추뼈·근육 ROI, Bone ROI"),
+                    RibbonTab::Hematoma => r.on_hover_text("T1·T2로 출혈 시기를 픽셀마다 판정해 색으로 표시"),
+                    _ => r,
+                };
+                if r.double_clicked() {
+                    self.ribbon_collapsed = !self.ribbon_collapsed;
+                } else if r.clicked() {
+                    if self.ribbon_tab == t && !self.ribbon_collapsed {
+                        // same tab again: nothing
+                    } else {
+                        self.ribbon_collapsed = false;
+                    }
+                    self.select_tab(t);
+                }
+            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.add_space(6.0);
+                let arrow = if self.ribbon_collapsed { "⏷" } else { "⏶" };
+                if ui.small_button(arrow).on_hover_text("리본 접기/펴기 (탭을 두 번 눌러도 됩니다)").clicked() {
+                    self.ribbon_collapsed = !self.ribbon_collapsed;
+                }
+                if ui.small_button("?").on_hover_text("마우스·단축키 안내 (F1)").clicked() {
+                    self.show_help = true;
+                }
+                if self.analysis() {
+                    ui.label(RichText::new("분석 모듈 · 연구용").small().color(Color32::from_rgb(255, 170, 90)));
+                }
+            });
+        });
+        if self.ribbon_collapsed {
+            return;
+        }
+        // --- band
+        egui::Frame::none().fill(BODY_BG).inner_margin(egui::Margin { left: 8.0, right: 8.0, top: 5.0, bottom: 3.0 }).show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
+            egui::ScrollArea::horizontal().id_salt("ribbon-scroll").auto_shrink([false, true]).show(ui, |ui| {
+                ui.horizontal_top(|ui| {
+                    ui.spacing_mut().item_spacing.x = 2.0;
+                    match self.ribbon_tab {
+                        RibbonTab::Home => self.ribbon_home(ui, ctx),
+                        RibbonTab::Measure => self.ribbon_measure(ui),
+                        RibbonTab::Muscle => self.ribbon_muscle(ui),
+                        RibbonTab::Hematoma => self.ribbon_hema(ui),
+                        RibbonTab::Tissue => self.ribbon_tissue(ui),
+                        RibbonTab::View => self.ribbon_view(ui),
+                    }
+                });
+            });
+        });
+    }
+
+    pub(super) fn select_tab(&mut self, t: RibbonTab) {
+        self.ribbon_tab = t;
+        match t {
+            RibbonTab::Muscle => self.panel_ctx = PanelCtx::Muscle,
+            RibbonTab::Hematoma => {
+                self.panel_ctx = PanelCtx::Hematoma;
+                if self.hema_t1.is_none() || self.hema_t2.is_none() {
+                    self.hema_autopick();
+                }
+                self.show_hema = true;
+            }
+            RibbonTab::Tissue => self.show_tissue = true,
+            _ => {}
+        }
+    }
+
+    fn file_menu(&mut self, ui: &mut Ui, ctx: &egui::Context) {
+        if ui.button("📄 파일 열기...    Ctrl+O").clicked() {
+            ui.close_menu();
+            self.cmd_open_files(ctx);
+        }
+        if ui.button("📁 폴더 열기...").clicked() {
+            ui.close_menu();
+            self.cmd_open_folder(ctx);
+        }
+        if let Some(dir) = pacsplus_image_dir() {
+            if ui.button("🏥 PACSPLUS 영상 폴더").clicked() {
+                ui.close_menu();
+                self.open_paths(vec![dir], ctx);
+            }
+        }
+        ui.menu_button("🕘 최근 폴더", |ui| {
+            if self.recent.is_empty() {
+                ui.label("최근에 연 폴더가 없습니다");
+            }
+            let mut pick = None;
+            for r in &self.recent {
+                if ui.button(r).clicked() {
+                    pick = Some(PathBuf::from(r));
+                    ui.close_menu();
+                }
+            }
+            if let Some(p) = pick {
+                self.open_paths(vec![p], ctx);
+            }
+        });
+        ui.separator();
+        if ui.button("🖼 현재 화면을 그림(PNG)으로 저장...  Ctrl+S").clicked() {
+            ui.close_menu();
+            self.cmd_export_view(ctx);
+        }
+        if ui.button("🏷 DICOM 태그를 글자 파일로 저장...").clicked() {
+            ui.close_menu();
+            self.cmd_save_tags();
+        }
+        if ui.button("💾 문제 목록 보고서 저장...").clicked() {
+            ui.close_menu();
+            self.save_report();
+        }
+        ui.separator();
+        if ui.button("✖ 모두 닫기").clicked() {
+            ui.close_menu();
+            self.cmd_close_all();
+        }
+        if ui.button("끝내기").clicked() {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        }
+    }
+
+    // --------------------------------------------------------------------------------------
+    // 홈
+    // --------------------------------------------------------------------------------------
+    fn ribbon_home(&mut self, ui: &mut Ui, ctx: &egui::Context) {
+        group(ui, "열기", |ui| {
+            if big(ui, "📄", "파일", false, "DICOM 파일 열기 (Ctrl+O)").clicked() {
+                self.cmd_open_files(ctx);
+            }
+            if big(ui, "📁", "폴더", false, "폴더 안의 모든 DICOM (하위 폴더 포함)").clicked() {
+                self.cmd_open_folder(ctx);
+            }
+            if let Some(dir) = pacsplus_image_dir() {
+                if big(ui, "🏥", "PACSPLUS", false, &format!("원본 프로그램이 받아 둔 영상 폴더:\n{}", dir.display())).clicked() {
+                    self.open_paths(vec![dir], ctx);
+                }
+            }
+            column(ui, |ui| {
+                let r = small(ui, "🕘", "최근 폴더 ▾", false, "");
+                let mut pick = None;
+                dropdown(ui, "recent", r, |ui| {
+                    if self.recent.is_empty() {
+                        ui.label("최근에 연 폴더가 없습니다");
+                    }
+                    for r in &self.recent {
+                        if ui.button(r).clicked() {
+                            pick = Some(PathBuf::from(r));
+                        }
+                    }
+                });
+                if let Some(p) = pick {
+                    close_popup(ui);
+                    self.open_paths(vec![p], ctx);
+                }
+                if small(ui, "🖼", "화면 저장", false, "현재 창을 PNG로 저장 (Ctrl+S)").clicked() {
+                    self.cmd_export_view(ctx);
+                }
+                if small(ui, "✖", "모두 닫기", false, "").clicked() {
+                    self.cmd_close_all();
+                }
+            });
+        });
+        group(ui, "화면 배치", |ui| {
+            for pair in [[("1×1", 1, 1), ("2×1", 2, 1)], [("1×2", 1, 2), ("2×2", 2, 2)]] {
+                column(ui, |ui| {
+                    for (l, r, c) in pair {
+                        if small(ui, "", l, self.rows == r && self.cols == c, &format!("화면 {r} × {c}")).clicked() {
+                            self.set_layout(r, c);
+                        }
+                    }
+                });
+            }
+        });
+        group(ui, "마우스 도구", |ui| {
+            for (t, icon, label, tip) in [
+                (Tool::WindowLevel, "◐", "밝기/대비", "끌어서 밝기/대비 조절 (W) · 오른쪽 버튼 끌기는 언제나 W/L"),
+                (Tool::Pan, "✋", "이동", "끌어서 영상 이동 (P) · 가운데 버튼은 언제나 이동"),
+                (Tool::Zoom, "🔍", "확대", "위아래로 끌어 확대/축소 (Z) · Ctrl+휠"),
+                (Tool::Scroll, "↕", "넘기기", "위아래로 끌어 영상 넘기기 · 휠"),
+                (Tool::Magnify, "🔎", "돋보기", "누르고 있는 동안 크게 봅니다 (M)"),
+                (Tool::Select, "↖", "선택", "측정/주석을 골라 옮기고 Delete로 지웁니다 (S)"),
+            ] {
+                if big(ui, icon, label, self.tool == t, tip).clicked() {
+                    self.set_tool(t);
+                }
+            }
+        });
+        let a = self.active;
+        group(ui, "영상", |ui| {
+            column(ui, |ui| {
+                if small(ui, "◐", "자동 W/L", false, "A").clicked() {
+                    self.cmd_auto_wl();
+                }
+                let r = small(ui, "▤", "프리셋 ▾", false, "");
+                let mut choice: Option<Option<(f64, f64)>> = None;
+                let img = self.current_image(a);
+                dropdown(ui, "presets", r, |ui| {
+                    if ui.button("파일에 저장된 값").clicked() {
+                        choice = Some(None);
+                    }
+                    if let Some(img) = &img {
+                        for (c, w, e) in &img.window_explanations {
+                            let label = if e.is_empty() { format!("파일: {w:.0} / {c:.0}") } else { format!("파일 {e}: {w:.0} / {c:.0}") };
+                            if ui.button(label).clicked() {
+                                choice = Some(Some((*c, *w)));
+                            }
+                        }
+                    }
+                    for (i, (name, c, w)) in PRESETS.iter().enumerate() {
+                        if ui.button(format!("{} {name}  ({w:.0} / {c:.0})", i + 1)).clicked() {
+                            choice = Some(Some((*c, *w)));
+                        }
+                    }
+                });
+                if let Some(c) = choice {
+                    self.views[a].wl = c;
+                    close_popup(ui);
+                }
+                if small(ui, "◑", "반전", self.views[a].invert, "흑백 반전 (I)").clicked() {
+                    self.views[a].invert = !self.views[a].invert;
+                }
+            });
+            column(ui, |ui| {
+                if small(ui, "↻", "90° 회전", false, "").clicked() {
+                    self.views[a].rotate = (self.views[a].rotate + 1) % 4;
+                }
+                if small(ui, "⇔", "좌우 뒤집기", self.views[a].flip_h, "").clicked() {
+                    self.views[a].flip_h = !self.views[a].flip_h;
+                }
+                if small(ui, "↕", "상하 뒤집기", self.views[a].flip_v, "").clicked() {
+                    self.views[a].flip_v = !self.views[a].flip_v;
+                }
+            });
+            column(ui, |ui| {
+                if small(ui, "⛶", "화면 맞춤", false, "F").clicked() {
+                    self.cmd_fit();
+                }
+                if small(ui, "", "1:1 실제 크기", false, "").clicked() {
+                    self.cmd_one_to_one(ctx);
+                }
+                if small(ui, "⟲", "원래대로", false, "R").clicked() {
+                    self.views[a].reset_view();
+                }
+            });
+        });
+        group(ui, "재생", |ui| {
+            let playing = self.views[a].playing;
+            if big(ui, if playing { "⏸" } else { "▶" }, if playing { "멈춤" } else { "재생" }, playing, "연속 재생 (Space)").clicked() {
+                self.views[a].playing = !playing;
+            }
+            column(ui, |ui| {
+                ui.add_space(18.0);
+                ui.add(egui::DragValue::new(&mut self.cine_fps).range(1.0..=60.0).suffix(" fps").speed(0.2));
+            });
+        });
+        group(ui, "동기화", |ui| {
+            column(ui, |ui| {
+                ui.checkbox(&mut self.sync_scroll, "위치").on_hover_text("같은 방향(예: Axial끼리)의 다른 창을 같은 위치로 함께 넘깁니다");
+                ui.checkbox(&mut self.sync_wl, "밝기/대비");
+                ui.checkbox(&mut self.sync_zoom, "확대/이동");
+            });
+            column(ui, |ui| {
+                ui.checkbox(&mut self.show_refs, "참조선").on_hover_text("선택된 창의 현재 위치를 다른 방향 영상 위에 선으로 표시");
+            });
+        });
+    }
+
+    // --------------------------------------------------------------------------------------
+    // 측정
+    // --------------------------------------------------------------------------------------
+    fn ribbon_measure(&mut self, ui: &mut Ui) {
+        group(ui, "측정", |ui| {
+            for (t, icon, label) in [
+                (AnnTool::Line, "📏", "길이"),
+                (AnnTool::Angle, "∠", "각도"),
+                (AnnTool::Rect, "□", "사각형"),
+                (AnnTool::Ellipse, "○", "타원"),
+                (AnnTool::Freehand, "✏", "자유 ROI"),
+            ] {
+                if big(ui, icon, label, self.tool == Tool::Annot(t) && self.draw_role == Role::General, t.tip()).clicked() {
+                    self.draw_role = Role::General;
+                    self.set_tool(Tool::Annot(t));
+                }
+            }
+            column(ui, |ui| {
+                for (t, icon, label) in [(AnnTool::Arrow, "↗", "화살표"), (AnnTool::Text, "T", "글자"), (AnnTool::Point, "•", "점 값")] {
+                    if small(ui, icon, label, self.tool == Tool::Annot(t), t.tip()).clicked() {
+                        self.draw_role = Role::General;
+                        self.set_tool(Tool::Annot(t));
+                    }
+                }
+            });
+        });
+        group(ui, "편집", |ui| {
+            if big(ui, "↖", "선택", self.tool == Tool::Select, "측정/주석을 골라 옮깁니다 (S)").clicked() {
+                self.set_tool(Tool::Select);
+            }
+            if big(ui, "✂", "부분 지우기", self.tool == Tool::Erase, "ROI 위를 문질러 일부만 지웁니다 (X)").clicked() {
+                self.set_tool(Tool::Erase);
+            }
+            let r = big(ui, "🗑", "지우기 ▾", false, "측정/주석 지우기");
+            let mut act = 0;
+            let has_sel = self.annots.has_selection();
+            dropdown(ui, "delete", r, |ui| {
+                if ui.add_enabled(has_sel, egui::Button::new("선택 항목 지우기 (Delete)")).clicked() {
+                    act = 1;
+                }
+                if ui.button("현재 영상 모두 지우기").clicked() {
+                    act = 2;
+                }
+                if ui.button("현재 시리즈 모두 지우기").clicked() {
+                    act = 3;
+                }
+                if ui.button("전체 지우기").clicked() {
+                    act = 4;
+                }
+            });
+            match act {
+                1 => self.cmd_delete_selected(),
+                2 => self.cmd_delete_image(),
+                3 => self.cmd_delete_series(),
+                4 => self.cmd_delete_all(),
+                _ => {}
+            }
+            if act != 0 {
+                close_popup(ui);
+            }
+            column(ui, |ui| {
+                if small(ui, "⟲", "되돌리기", false, "Ctrl+Z").clicked() {
+                    self.cmd_undo();
+                }
+                if small(ui, "⎘", "시리즈 전체에 복사", false, "선택 항목을 시리즈의 모든 영상에 복사").clicked() {
+                    self.cmd_duplicate();
+                }
+                if self.tool == Tool::Erase {
+                    ui.horizontal(|ui| {
+                        ui.add(egui::DragValue::new(&mut self.erase_mm).range(0.5..=30.0).speed(0.1).prefix("지우개 ").suffix(" mm"));
+                        ui.checkbox(&mut self.erase_selected_only, "선택만");
+                    });
+                }
+            });
+        });
+        group(ui, "단위", |ui| {
+            column(ui, |ui| {
+                ui.radio_value(&mut self.annots.cm, false, "mm");
+                ui.radio_value(&mut self.annots.cm, true, "cm");
+            });
+        });
+    }
+
+    // --------------------------------------------------------------------------------------
+    // Muscle analysis
+    // --------------------------------------------------------------------------------------
+    fn ribbon_muscle(&mut self, ui: &mut Ui) {
+        group(ui, "자동 (T1·PDFF)", |ui| {
+            let avail = self.tissue_available(self.active);
+            if big_ex(ui, "🪄", "자동 ROI\n초안", false, avail, "현재 영상에서 지방·근육을 분석해 척추뼈·근육 ROI 초안을 자동으로 만듭니다. 그린 뒤 검토·수정하세요 (되돌리기 Ctrl+Z).").clicked() {
+                let a = self.active;
+                self.auto_segment(a);
+                self.panel_ctx = PanelCtx::Muscle;
+                self.show_bone = true;
+            }
+            column(ui, |ui| {
+                if small(ui, "🎨", "지방/근육 색칠", self.show_tissue, "T1·PDFF로 지방·근육을 색으로 봅니다").clicked() {
+                    self.show_tissue = !self.show_tissue;
+                }
+                ui.label(RichText::new(if avail { "사용 가능" } else { "PDFF 필요" }).small().weak());
+            });
+        });
+        group(ui, "패널", |ui| {
+            if big(ui, "📊", "정량 분석", self.show_quant, "PDFF·R2*·HU 등 ROI 수치와 그래프 (Q)").clicked() {
+                self.show_quant = !self.show_quant;
+                self.panel_ctx = PanelCtx::Muscle;
+            }
+            if big(ui, "▣", "Bone ROI", self.show_bone, "척추뼈·근육 ROI와 뼈 주변 띠(앞/뒤)의 PDFF·R2* 그래프").clicked() {
+                self.show_bone = !self.show_bone;
+                self.panel_ctx = PanelCtx::Muscle;
+            }
+        });
+        group(ui, "ROI 그리기", |ui| {
+            for (role, tool, icon, label, tip) in [
+                (Role::Vertebra, AnnTool::Freehand, "▣", "척추뼈", "척추체 둘레를 자유 ROI로 그립니다 (Axial)"),
+                (Role::Muscle, AnnTool::Freehand, "💪", "근육", "근육을 자유 ROI로 그립니다 (여러 개면 합침)"),
+                (Role::Level, AnnTool::Rect, "□", "레벨 박스", "Sagittal에서 척추 높이마다 박스 (L1–L5)"),
+            ] {
+                let on = self.tool == Tool::Annot(tool) && self.draw_role == role;
+                if big(ui, icon, label, on, tip).clicked() {
+                    self.draw_role = role;
+                    self.set_tool(Tool::Annot(tool));
+                    self.panel_ctx = PanelCtx::Muscle;
+                }
+            }
+            if big(ui, "✂", "부분 지우기", self.tool == Tool::Erase, "ROI 일부만 지우기 (X)").clicked() {
+                self.set_tool(Tool::Erase);
+            }
+            column(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("다음 레벨").small());
+                    egui::ComboBox::from_id_salt("rb_next_level").width(52.0).selected_text(LEVELS[self.next_level as usize]).show_ui(ui, |ui| {
+                        for (i, n) in LEVELS.iter().enumerate() {
+                            ui.selectable_value(&mut self.next_level, i as u8, *n);
+                        }
+                    });
+                });
+                if self.tool == Tool::Erase {
+                    ui.add(egui::DragValue::new(&mut self.erase_mm).range(0.5..=30.0).speed(0.1).prefix("지우개 ").suffix(" mm"));
+                }
+            });
+        });
+        let a = self.active;
+        group(ui, "지방 맵", |ui| {
+            column(ui, |ui| {
+                let is_map = self.views[a].kind.is_map();
+                ui.add_enabled(is_map, egui::Checkbox::new(&mut self.views[a].color_on, "컬러로 보기")).on_hover_text("선택된 창이 PDFF·R2* 등 맵일 때");
+                let before = self.r2_mask_on;
+                let label = format!("R2* > {:.0} 가리기", self.r2_threshold(a));
+                ui.checkbox(&mut self.r2_mask_on, label)
+                    .on_hover_text("R2*가 높아 PDFF를 믿기 어려운 픽셀을 색에서 빼고 ROI 계산에서도 뺍니다");
+                if before != self.r2_mask_on {
+                    audit(&format!("R2* 가림 {},,", if self.r2_mask_on { "켜기" } else { "끄기" }));
+                }
+                ui.checkbox(&mut self.link_rois, "ROI 연동").on_hover_text("ROI를 같은 위치의 다른 시리즈에도 표시");
+            });
+        });
+        group(ui, "거리 띠 · 좌우", |ui| {
+            column(ui, |ui| {
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("경계").small());
+                    for i in 0..3 {
+                        ui.add(egui::DragValue::new(&mut self.band_edges[i]).range(2.0..=80.0).speed(0.2).suffix("mm"));
+                    }
+                });
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("기울기").small());
+                    let mut deg = self.bone_div_angle.to_degrees();
+                    if ui.add(egui::DragValue::new(&mut deg).range(-60.0..=60.0).speed(0.5).suffix("°")).changed() {
+                        self.bone_div_angle = deg.to_radians();
+                    }
+                });
+                ui.checkbox(&mut self.show_bands, "띠·좌우선 표시");
+            });
+            if self.band_edges[1] <= self.band_edges[0] {
+                self.band_edges[1] = self.band_edges[0] + 1.0;
+            }
+            if self.band_edges[2] <= self.band_edges[1] {
+                self.band_edges[2] = self.band_edges[1] + 1.0;
+            }
+        });
+    }
+
+    // --------------------------------------------------------------------------------------
+    // Hematoma analysis
+    // --------------------------------------------------------------------------------------
+    fn ribbon_hema(&mut self, ui: &mut Ui) {
+        group(ui, "영상", |ui| {
+            let list = self.study_series();
+            for which in [true, false] {
+                let (icon, label) = if which { ("T1", "T1 영상 ▾") } else { ("T2", "T2 영상 ▾") };
+                let cur = if which { self.hema_t1.clone() } else { self.hema_t2.clone() };
+                let tip = cur.as_deref().map(|u| self.series_label(u)).unwrap_or_else(|| "고르지 않음".into());
+                let r = big(ui, icon, label, cur.is_some(), &tip);
+                let mut pick: Option<String> = None;
+                dropdown(ui, if which { "t1" } else { "t2" }, r, |ui| {
+                    ui.label(RichText::new(if which { "T1 강조 영상" } else { "T2 강조 영상" }).strong());
+                    if list.is_empty() {
+                        ui.label("열린 검사가 없습니다");
+                    }
+                    for (u, l, _) in &list {
+                        if ui.selectable_label(cur.as_deref() == Some(u.as_str()), l).clicked() {
+                            pick = Some(u.clone());
+                        }
+                    }
+                });
+                if let Some(u) = pick {
+                    if which {
+                        self.hema_t1 = Some(u);
+                    } else {
+                        self.hema_t2 = Some(u);
+                    }
+                    close_popup(ui);
+                }
+            }
+            column(ui, |ui| {
+                if small(ui, "★", "자동 선택", false, "검사에서 T1·T2 시리즈를 이름과 방향으로 고릅니다").clicked() {
+                    self.hema_autopick();
+                }
+                if small(ui, "⇔", "나란히 보기", false, "T1은 왼쪽, T2는 오른쪽 창에 같은 위치로").clicked() {
+                    self.hema_side_by_side();
+                }
+                let t1 = self.hema_t1.as_deref().map(|u| self.series_label(u)).unwrap_or_else(|| "T1 ?".into());
+                let t2 = self.hema_t2.as_deref().map(|u| self.series_label(u)).unwrap_or_else(|| "T2 ?".into());
+                ui.label(RichText::new(format!("{t1} · {t2}")).small().weak());
+            });
+        });
+        group(ui, "기준 조직", |ui| {
+            let on = self.tool == Tool::Annot(AnnTool::Ellipse) && self.draw_role == Role::Reference;
+            if big(ui, "◎", "정상 근육", on, "T1·T2 신호를 비교할 정상 근육에 타원을 그립니다 (없으면 영상 중앙값)").clicked() {
+                self.draw_role = Role::Reference;
+                self.set_tool(Tool::Annot(AnnTool::Ellipse));
+                self.panel_ctx = PanelCtx::Hematoma;
+            }
+        });
+        group(ui, "범위", |ui| {
+            let on = self.tool == Tool::Annot(AnnTool::Freehand) && self.draw_role == Role::Hematoma;
+            if big(ui, "✏", "출혈 ROI", on, "판정할 부위를 자유 ROI로 둘러쌉니다").clicked() {
+                self.draw_role = Role::Hematoma;
+                self.set_tool(Tool::Annot(AnnTool::Freehand));
+                self.panel_ctx = PanelCtx::Hematoma;
+            }
+            if big(ui, "✂", "부분 지우기", self.tool == Tool::Erase, "ROI 일부만 지우기 (X)").clicked() {
+                self.set_tool(Tool::Erase);
+            }
+            column(ui, |ui| {
+                ui.radio_value(&mut self.hema_scope_roi, true, "출혈 ROI 안");
+                ui.radio_value(&mut self.hema_scope_roi, false, "영상 전체");
+            });
+        });
+        group(ui, "표시", |ui| {
+            if big(ui, "▦", "히트맵", self.hema_overlay, "단계별 색을 T1·T2 영상 위에 겹쳐 봅니다").clicked() {
+                self.hema_overlay = !self.hema_overlay;
+            }
+            column(ui, |ui| {
+                ui.add(egui::Slider::new(&mut self.hema_alpha, 0.15..=1.0).text("진하기").show_value(false));
+                ui.checkbox(&mut self.hema_show_other, "액체·판정 보류도 표시");
+                ui.checkbox(&mut self.hema_median, "잡음 줄이기");
+            });
+        });
+        group(ui, "결과", |ui| {
+            if big(ui, "📋", "결과 패널", self.show_hema && self.panel_ctx == PanelCtx::Hematoma, "단계별 면적·비율과 추정 시기").clicked() {
+                if self.panel_ctx == PanelCtx::Hematoma {
+                    self.show_hema = !self.show_hema;
+                } else {
+                    self.show_hema = true;
+                }
+                self.panel_ctx = PanelCtx::Hematoma;
+            }
+            if big(ui, "≡", "기준표", self.show_hema_table, "단계별 T1·T2 패턴과 판정 규칙, 참고 자료 검증").clicked() {
+                self.show_hema_table = !self.show_hema_table;
+            }
+        });
+        // legend
+        group(ui, "색 범례", |ui| {
+            for pair in [[Class::Hyperacute, Class::Acute], [Class::EarlySubacute, Class::LateSubacute]] {
+                column(ui, |ui| {
+                    for c in pair {
+                        legend_row(ui, c);
+                    }
+                });
+            }
+            column(ui, |ui| {
+                legend_row(ui, Class::Chronic);
+                if self.hema_show_other {
+                    legend_row(ui, Class::Fluid);
+                }
+            });
+        });
+    }
+
+    // --------------------------------------------------------------------------------------
+    // CT · 조직 분석
+    // --------------------------------------------------------------------------------------
+    fn ribbon_tissue(&mut self, ui: &mut Ui) {
+        let vi = self.active;
+        let avail = self.analysis() && self.tissue_available(vi);
+        group(ui, "조직 색칠", |ui| {
+            if big_ex(ui, "🎨", "조직 색칠", self.show_tissue, avail, "CT는 HU로, MRI는 PDFF로 조직을 자동으로 색칠합니다 (켜고 끄기)").clicked() {
+                self.show_tissue = !self.show_tissue;
+            }
+            column(ui, |ui| {
+                ui.add(egui::Slider::new(&mut self.tissue_alpha, 0.15..=1.0).text("진하기").show_value(false));
+                if !avail {
+                    ui.label(RichText::new("CT 또는 같은 위치 PDFF 필요").small().color(Color32::from_rgb(240, 200, 120)));
+                } else {
+                    ui.label(RichText::new(if self.active_is_ct() { "CT: HU 기준" } else { "MRI: PDFF 기준 (지방/근육)" }).small().weak());
+                }
+            });
+        });
+        group(ui, "조직 (끄려면 클릭)", |ui| {
+            if avail {
+                egui::ScrollArea::vertical().id_salt("tissuelegend").max_height(CONTENT_H + CAPTION_H).show(ui, |ui| {
+                    self.tissue_legend(ui, vi);
+                });
+            } else {
+                ui.label(RichText::new("—").weak());
+            }
+        });
+        if self.active_is_ct() {
+            group(ui, "HU 경계", |ui| {
+                column(ui, |ui| {
+                    let h = &mut self.tissue_hu;
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new("지방<").small());
+                        ui.add(egui::DragValue::new(&mut h.fat_fluid).speed(1.0).suffix("HU"));
+                    });
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new("근육<").small());
+                        ui.add(egui::DragValue::new(&mut h.muscle_disc).speed(1.0).suffix("HU"));
+                    });
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new("뼈≥").small());
+                        ui.add(egui::DragValue::new(&mut h.disc_bone).speed(1.0).suffix("HU"));
+                    });
+                });
+                self.tissue_hu.sanitize();
+            });
+        } else if avail {
+            group(ui, "지방 기준", |ui| {
+                column(ui, |ui| {
+                    ui.add(egui::Slider::new(&mut self.tissue_fat_thr, 10.0..=90.0).text("PDFF ≥ 지방").suffix("%"));
+                    ui.label(RichText::new("PDFF가 이 값 이상이면 지방, 아니면 근육").small().weak());
+                });
+            });
+        }
+    }
+
+    // --------------------------------------------------------------------------------------
+    // 보기
+    // --------------------------------------------------------------------------------------
+    fn ribbon_view(&mut self, ui: &mut Ui) {
+        group(ui, "영상 위 표시", |ui| {
+            column(ui, |ui| {
+                ui.checkbox(&mut self.show_overlay, "환자/영상 정보");
+                ui.checkbox(&mut self.show_annots, "측정/주석");
+            });
+            column(ui, |ui| {
+                ui.checkbox(&mut self.show_refs, "참조선: 현재 위치");
+                ui.checkbox(&mut self.show_ref_bounds, "참조선: 처음/끝");
+            });
+        });
+        group(ui, "창", |ui| {
+            if big(ui, "🏷", "DICOM 태그", self.show_tags, "").clicked() {
+                self.show_tags = !self.show_tags;
+            }
+            let n_err = self.lib.problems.iter().filter(|p| p.kind == ProblemKind::Error).count();
+            let label = if n_err > 0 { format!("문제 {n_err}") } else { format!("문제 ({})", self.lib.problems.len()) };
+            if big(ui, if n_err > 0 { "⚠" } else { "ⓘ" }, &label, self.show_problems, "읽지 못한 파일과 이유").clicked() {
+                self.show_problems = !self.show_problems;
+            }
+        });
+        if ANALYSIS_BUILD {
+            group(ui, "분석 모듈", |ui| {
+                column(ui, |ui| {
+                    let before = self.analysis_on;
+                    ui.checkbox(&mut self.analysis_on, "분석 모듈 사용 (연구용)")
+                        .on_hover_text("끄면 일반 PACS 뷰어로만 동작합니다 (Muscle·Hematoma analysis 숨김)");
+                    if before != self.analysis_on {
+                        audit(&format!("분석 모듈 {},,", if self.analysis_on { "켜기" } else { "끄기" }));
+                        for v in &mut self.views {
+                            v.tex_sig = None;
+                        }
+                    }
+                });
+            });
+        }
+        group(ui, "도움말", |ui| {
+            if big(ui, "⌨", "단축키", self.show_help, "마우스·단축키 안내 (F1)").clicked() {
+                self.show_help = true;
+            }
+            if big(ui, "ⓘ", "허가·인증", self.show_reg, "이 프로그램의 지표와 의료기기 허가·인증의 관계").clicked() {
+                self.show_reg = true;
+            }
+        });
+    }
+}
+
+fn legend_row(ui: &mut Ui, c: Class) {
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 4.0;
+        let (r, _) = ui.allocate_exact_size(Vec2::new(12.0, 12.0), Sense::hover());
+        ui.painter().rect_filled(r, 2.0, c.color());
+        ui.label(RichText::new(format!("{} {}", c.name(), c.age())).small()).on_hover_text(c.look_alike());
+    });
+}
