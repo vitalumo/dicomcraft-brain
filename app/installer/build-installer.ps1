@@ -1,7 +1,7 @@
 ﻿# Builds the Windows installer: dist\DicomViewer-Setup-<version>.exe
 #   1. release build with the analysis module          -> dicom-viewer.exe
 #   2. release build without it (--no-default-features) -> dicom-viewer-basic.exe
-#   3. licence list of every bundled component          -> THIRD-PARTY.txt
+#   3. licence notice with full texts (third-party.ps1)  -> THIRD-PARTY.txt
 #   4. NSIS                                             -> the installer
 # Run from anywhere:  powershell -ExecutionPolicy Bypass -File app\installer\build-installer.ps1
 $ErrorActionPreference = 'Stop'
@@ -42,19 +42,8 @@ try {
         [IO.File]::WriteAllText((Join-Path $stage $t), $text.Replace("`r`n", "`n").Replace("`n", "`r`n"), (New-Object Text.UTF8Encoding $true))
     }
 
-    # licence list from cargo metadata (only what is built for Windows)
-    $meta = & $cargo metadata --format-version 1 --filter-platform x86_64-pc-windows-gnu | ConvertFrom-Json
-    $used = @{}
-    foreach ($n in $meta.resolve.nodes) { $used[$n.id] = $true }
-    $lines = @('DICOM 뷰어에 포함된 공개 소프트웨어 (이름 버전 - 라이선스 - 출처)', '')
-    foreach ($p in ($meta.packages | Where-Object { $used[$_.id] -and $_.name -ne 'dicom-viewer' } | Sort-Object name, version)) {
-        $lic = if ($p.license) { $p.license } else { '(라이선스 파일 참조)' }
-        $src = if ($p.repository) { $p.repository } else { "https://crates.io/crates/$($p.name)" }
-        $lines += "$($p.name) $($p.version) - $lic - $src"
-    }
-    $lines += ''
-    $lines += '각 라이선스의 전문은 위 출처에서 확인할 수 있습니다. 한글 글꼴은 Windows에 설치된 맑은 고딕을 사용하며 함께 배포하지 않습니다.'
-    [IO.File]::WriteAllLines((Join-Path $stage 'THIRD-PARTY.txt'), $lines, (New-Object Text.UTF8Encoding $true))
+    # open-source licence notice with the full licence texts (crates, Rust standard library, MinGW runtime)
+    & (Join-Path $PSScriptRoot 'third-party.ps1') -Out (Join-Path $stage 'THIRD-PARTY.txt') -Cargo $cargo
 
     $dist = Join-Path $app 'dist'
     New-Item -ItemType Directory $dist -Force | Out-Null
