@@ -599,6 +599,12 @@ impl ViewerApp {
                 self.show_bone = true;
             }
             column(ui, |ui| {
+                if small(ui, "▦", "시리즈 전체", self.auto_job.is_some(), "이 창 시리즈의 모든 영상에 자동 ROI 초안을 만듭니다").clicked() && self.auto_job.is_none() {
+                    let a = self.active;
+                    self.auto_job_start(a);
+                    self.panel_ctx = PanelCtx::Muscle;
+                    self.show_bone = true;
+                }
                 if small(ui, "🎨", "지방/근육 색칠", self.show_tissue, "T1·PDFF로 지방·근육을 색으로 봅니다").clicked() {
                     self.show_tissue = !self.show_tissue;
                 }
@@ -864,6 +870,23 @@ impl ViewerApp {
             if big_ex(ui, "▣", "자동 ROI", false, avail, "이 영상에서 척추뼈·근육 ROI 초안을 자동으로 만듭니다 (다시 누르면 초안만 교체, 되돌리기 한 번)").clicked() {
                 self.multi_auto_segment(vi);
             }
+            let running = self.auto_job.is_some();
+            if big_ex(ui, "▦", if running { "멈추기" } else { "시리즈\n전체" }, running, avail || running, "이 창 시리즈의 모든 영상에 자동 ROI 초안을 만듭니다 (진행 중에는 눌러서 멈춤)").clicked() {
+                if running {
+                    self.auto_job = None;
+                    self.message = "시리즈 전체 자동 ROI를 멈췄습니다. 만든 초안은 남아 있습니다.".into();
+                } else {
+                    self.auto_job_start(vi);
+                }
+            }
+            column(ui, |ui| {
+                if small(ui, "🗑", "초안 지우기", false, "이 시리즈의 자동 ROI 초안만 지웁니다 (직접 그린 ROI는 유지)").clicked() {
+                    self.clear_auto_series(vi);
+                }
+                if let Some(job) = &self.auto_job {
+                    ui.label(RichText::new(format!("{} / {}장", job.done.min(job.total), job.total)).small().color(Color32::from_rgb(255, 215, 40)));
+                }
+            });
             if big(ui, "📊", "Bone ROI\n리포트", false, "만든 ROI로 좌/우·거리별 근육 지방 리포트를 엽니다").clicked() {
                 self.show_bone = true;
                 self.panel_ctx = PanelCtx::Muscle;

@@ -21,35 +21,9 @@ pub(super) struct TissueMap {
 }
 
 impl ViewerApp {
-    /// Auto-ROI draft from the tissue map of the current image. MRI with a PDFF map uses the
-    /// multi-axis draft; CT takes the central bone blob as the vertebra and the muscle-HU pixels
-    /// near it as muscle (`multi::draft_rois`). A starting draft to check and correct.
+    /// Auto-ROI draft of the current image (CT: HU classes; MRI: multi-axis classes).
     pub(super) fn auto_segment(&mut self, vi: usize) -> bool {
-        let is_ct = self.views[vi].kind == MapKind::Ct || self.views[vi].modality == "CT";
-        if !is_ct {
-            return self.multi_auto_segment(vi);
-        }
-        let m = match self.tissue_map(vi) {
-            Ok(m) => m,
-            Err(e) => {
-                self.message = format!("자동 ROI: {e}");
-                return false;
-            }
-        };
-        let Some(key) = self.views[vi].current().cloned() else { return false };
-        use crate::tissue::Tissue;
-        let manual = self.manual_vertebra(&key, (m.w, m.h));
-        let draft = super::multi::draft_rois(
-            (m.w as usize, m.h as usize),
-            m.pixel_mm2,
-            self.multi_auto_radius_mm,
-            (4.0, 45.0),
-            &|i| Tissue::from_u8(m.class[i]) == Tissue::Bone,
-            None,
-            &|i| Tissue::from_u8(m.class[i]) == Tissue::Muscle,
-            manual,
-        );
-        self.apply_draft(&key, m.w as usize, draft, "CT 자동 ROI")
+        self.multi_auto_segment(vi)
     }
 
     pub(super) fn active_is_ct(&self) -> bool {

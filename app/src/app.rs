@@ -388,6 +388,8 @@ pub struct ViewerApp {
     overlay_prev: (bool, bool, bool),
     /// automatic muscle ROIs are limited to this distance from the vertebra centre, mm
     multi_auto_radius_mm: f32,
+    /// "whole series" auto-ROI in progress
+    auto_job: Option<multi::AutoJob>,
     pub test_multi: u8,
     /// `annots.rev` when the ROI file was last written (ROIs are kept between sessions)
     roi_saved_rev: u64,
@@ -531,6 +533,7 @@ impl ViewerApp {
             multi_cache: RefCell::new(HashMap::new()),
             overlay_prev: (true, false, false),
             multi_auto_radius_mm: 85.0,
+            auto_job: None,
             test_multi: 0,
             roi_saved_rev: 0,
         };
@@ -4357,7 +4360,7 @@ impl eframe::App for ViewerApp {
         if let Some(path) = self.screenshot.clone() {
             ctx.request_repaint();
             // wait for folders given on the command line to be read and shown
-            let busy = self.lib.scanning > 0 || !self.pick.is_empty() || self.test_roi || self.test_bone || self.test_hema || self.test_auto || self.test_multi > 0;
+            let busy = self.lib.scanning > 0 || !self.pick.is_empty() || self.test_roi || self.test_bone || self.test_hema || self.test_auto || self.test_multi > 0 || self.auto_job.is_some();
             if busy {
                 self.shot_ready_at = self.frame_count + 90;
             }
@@ -4461,7 +4464,9 @@ impl eframe::App for ViewerApp {
         if self.test_bone && self.pick.is_empty() && self.lib.scanning == 0 {
             self.place_test_bone();
         }
-        // checks: 1 = multimodal overlay + panel, 2 = also the auto-ROI draft and the Bone ROI report
+        self.auto_job_step(ctx);
+        // checks: 1 = multimodal overlay + panel, 2 = also the auto-ROI draft and the Bone ROI report,
+        // 3 = the whole-series draft, then the Bone ROI report
         if self.test_multi > 0 && self.pick.is_empty() && self.lib.scanning == 0 && !self.lib.has_demo() {
             let a = self.active;
             if self.hema_t1.is_none() && self.hema_t2.is_none() {
@@ -4475,6 +4480,12 @@ impl eframe::App for ViewerApp {
                 Ok(m) if !m.pending => {
                     if self.test_multi == 2 {
                         self.multi_auto_segment(a);
+                        self.show_bone = true;
+                        self.show_quant = false;
+                        self.select_tab(RibbonTab::Muscle);
+                    }
+                    if self.test_multi == 3 {
+                        self.auto_job_start(a);
                         self.show_bone = true;
                         self.show_quant = false;
                         self.select_tab(RibbonTab::Muscle);

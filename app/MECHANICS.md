@@ -296,3 +296,16 @@ All 191 decode in this viewer (`--scan "C:\PACSPLUS\PPW 5.1\Image"`).
   ribbon tab did not restore its panel for the new tabs.
 * Checks: `--test-multi` (overlay + panel), `--test-multi-auto` (draft → Bone ROI report),
   `--tab multi`; 20 unit tests.
+
+## Whole-series auto-ROI and version 1.1.0 (round 14)
+
+* **시리즈 전체 자동 ROI** (Multimodal tab "시리즈 전체", Muscle tab, and the panel): drafts every
+  image of the pane's series with the same per-image routine (`draft_current`). Images decode in
+  the background, so it runs as a job (`AutoJob`): a few images per frame (≤ 30 ms), progress and
+  cancel, the window stays usable. A slice where no vertebra is found is retried at the end with
+  the vertebra centre of the nearest slice that had one, and then gets muscle ROIs only (the Bone
+  ROI report needs a vertebra ROI, so those slices are not in it). Slices without an IDEAL IQ image
+  on the same plane are skipped and counted with the reason. "초안 지우기" removes only the
+  automatic drafts of the series. Checked on 00433774 AXL T1 (32 slices, IDEAL IQ 22 slices):
+  20 slices drafted (166 ROIs), 8 of them muscle only, 12 skipped for lack of an IDEAL IQ slice.
+* Version 1.1.0 (ribbon, hematoma / tissue / multimodal analyses, Bone ROI rework, saved ROIs).

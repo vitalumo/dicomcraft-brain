@@ -70,6 +70,7 @@ fn main() {
             "--test-auto" => test_auto = true,
             "--test-multi" => test_multi = 1,
             "--test-multi-auto" => test_multi = 2,
+            "--test-multi-series" => test_multi = 3,
             "--tab" => {
                 // ribbon tab to open: home, measure, muscle, hema, view
                 start_tab = args.get(i + 1).and_then(|t| ["home", "measure", "muscle", "hema", "tissue", "view", "multi"].iter().position(|x| x == t)).map(|p| p as u8);

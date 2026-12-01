@@ -73,6 +73,35 @@ pub(super) struct Draft {
     pub vert: Option<Vec<usize>>,
     pub muscles: Vec<Vec<usize>>,
     pub how: &'static str,
+    /// the vertebra centre the muscles were searched around (image pixels)
+    pub centre: Pos2,
+}
+
+/// What drafting one image came to.
+pub(super) enum DraftStep {
+    /// an image it needs is still being read
+    Wait,
+    Failed(String),
+    Made { rois: usize, muscles: usize, how: &'static str, centre: Pos2, with_vertebra: bool },
+}
+
+/// "Whole series" auto-ROI: one image per step, a few steps per frame, so the window stays usable.
+pub(super) struct AutoJob {
+    pub vi: usize,
+    pub uid: String,
+    pub total: usize,
+    /// slices still to do, in order (first the whole stack, then retries of slices where no
+    /// vertebra was found, using the centre of the nearest slice that had one)
+    pub queue: std::collections::VecDeque<(usize, bool)>,
+    pub done: usize,
+    pub slices: usize,
+    pub rois: usize,
+    pub muscle_only: usize,
+    pub centres: Vec<Option<Pos2>>,
+    pub no_vertebra: Vec<usize>,
+    pub skipped: Vec<(usize, String)>,
+    pub waited: u32,
+    pub retried: bool,
 }
 
 /// Deterministic ROI draft from per-pixel classes.
@@ -203,7 +232,7 @@ pub(super) fn draft_rois(
     let mut muscles: Vec<Vec<usize>> = components(&mmask).into_iter().filter(|c| c.len() >= min_area).collect();
     muscles.sort_by_key(|c| std::cmp::Reverse(c.len()));
     muscles.truncate(8);
-    Ok(Draft { vert, muscles, how })
+    Ok(Draft { vert, muscles, how, centre: vcom })
 }
 
 /// One axis sampled on the pane's pixel grid.
@@ -532,50 +561,60 @@ impl ViewerApp {
         Some(format!("{} → {} (신뢰 {:.0}%)", parts.join(" · "), c.name(), m.conf[i] * 100.0))
     }
 
-    /// Multi-axis auto-ROI draft for the current image: a vertebra ROI and muscle ROIs near it
-    /// (see `draft_rois`). A vertebra ROI drawn by hand is kept and used as the centre.
-    /// Re-running replaces the previous draft; one undo step.
-    pub(super) fn multi_auto_segment(&mut self, vi: usize) -> bool {
-        let m = match self.multi_map(vi) {
-            Ok(m) if !m.pending => m,
-            Ok(_) => {
-                self.message = "다축 자동 ROI: 영상을 불러오는 중입니다. 잠시 뒤 다시 누르세요.".into();
-                return false;
-            }
-            Err(e) => {
-                self.message = format!("다축 자동 ROI: {e}");
-                return false;
-            }
+    /// Draft the vertebra and muscle ROIs of the image now shown in pane `vi` and store them as
+    /// automatic ROIs (replacing that image's previous draft, one undo step). MRI uses the
+    /// multi-axis classes, CT the HU tissue classes. A hand-drawn vertebra ROI is kept and used as
+    /// the centre; `hint` (a neighbouring slice's vertebra centre) is used when none is found.
+    pub(super) fn draft_current(&mut self, vi: usize, hint: Option<Pos2>) -> DraftStep {
+        let Some(key) = self.views[vi].current().cloned() else { return DraftStep::Failed("영상 없음".into()) };
+        let is_ct = self.views[vi].kind == MapKind::Ct || self.views[vi].modality == "CT";
+        let radius = self.multi_auto_radius_mm;
+        let loading = |e: &str| e.contains("불러오는");
+        let (w, draft) = if is_ct {
+            use crate::tissue::Tissue;
+            let m = match self.tissue_map(vi) {
+                Ok(m) => m,
+                Err(e) if loading(&e) => return DraftStep::Wait,
+                Err(e) => return DraftStep::Failed(e),
+            };
+            let manual = self.manual_vertebra(&key, (m.w, m.h));
+            let run = |centre: Option<Pos2>| {
+                draft_rois((m.w as usize, m.h as usize), m.pixel_mm2, radius, (4.0, 45.0), &|i| Tissue::from_u8(m.class[i]) == Tissue::Bone, None, &|i| Tissue::from_u8(m.class[i]) == Tissue::Muscle, centre)
+            };
+            let d = match (run(manual), manual, hint) {
+                (Err(_), None, Some(h)) => run(Some(h)),
+                (d, _, _) => d,
+            };
+            (m.w as usize, d)
+        } else {
+            let m = match self.multi_map(vi) {
+                Ok(m) if !m.pending => m,
+                Ok(_) => return DraftStep::Wait,
+                Err(e) if loading(&e) => return DraftStep::Wait,
+                Err(e) => return DraftStep::Failed(e),
+            };
+            let manual = self.manual_vertebra(&key, (m.w, m.h));
+            let run = |centre: Option<Pos2>| {
+                draft_rois(
+                    (m.w as usize, m.h as usize),
+                    m.pixel_mm2,
+                    radius,
+                    (4.0, 30.0),
+                    &|i| m.class_at(i) == Class::Fat,
+                    Some(&|i| matches!(m.class_at(i), Class::Background | Class::Bone)),
+                    &|i| m.class_at(i).is_muscle(),
+                    centre,
+                )
+            };
+            let d = match (run(manual), manual, hint) {
+                (Err(_), None, Some(h)) => run(Some(h)),
+                (d, _, _) => d,
+            };
+            (m.w as usize, d)
         };
-        let Some(key) = self.views[vi].current().cloned() else { return false };
-        let manual = self.manual_vertebra(&key, (m.w, m.h));
-        let draft = draft_rois(
-            (m.w as usize, m.h as usize),
-            m.pixel_mm2,
-            self.multi_auto_radius_mm,
-            (4.0, 30.0),
-            &|i| m.class_at(i) == Class::Fat,
-            Some(&|i| matches!(m.class_at(i), Class::Background | Class::Bone)),
-            &|i| m.class_at(i).is_muscle(),
-            manual,
-        );
-        self.apply_draft(&key, m.w as usize, draft, "다축 자동 ROI")
-    }
-
-    /// Centre of mass of the vertebra ROI(s) the user drew on image `key` (automatic drafts not counted).
-    pub(super) fn manual_vertebra(&self, key: &AKey, dims: (u32, u32)) -> Option<Pos2> {
-        let pts: Vec<Pos2> = self.annots.list(key).iter().filter(|a| a.tag.role == Role::Vertebra && !a.tag.auto).flat_map(|a| annot::roi_points(&a.shape, dims)).collect();
-        (!pts.is_empty()).then(|| centroid(&pts))
-    }
-
-    /// Store a draft as automatic ROIs (replacing the previous draft) and report what was made.
-    pub(super) fn apply_draft(&mut self, key: &AKey, w: usize, draft: Result<Draft, String>, what: &str) -> bool {
         let d = match draft {
             Ok(d) => d,
-            Err(e) => {
-                self.message = format!("{what}: {e}");
-                return false;
-            }
+            Err(e) => return DraftStep::Failed(e),
         };
         let to_pts = |comp: &[usize]| -> Vec<Pos2> { comp.iter().map(|i| Pos2::new((i % w) as f32 + 0.5, (i / w) as f32 + 0.5)).collect() };
         let mut items: Vec<(Shape, RoiTag)> = Vec::new();
@@ -586,13 +625,194 @@ impl ViewerApp {
             items.push((Shape::Mask(annot::Mask::from_points(&to_pts(c))), RoiTag { role: Role::Muscle, auto: true, ..Default::default() }));
         }
         if items.is_empty() {
-            self.message = format!("{what}: 척추뼈 주변에서 근육 영역을 찾지 못했습니다.");
-            return false;
+            return DraftStep::Failed("척추뼈 주변에서 근육 영역을 찾지 못했습니다".into());
         }
-        let n = self.annots.replace_auto(key, &|a| a.tag.auto, items);
-        self.message = format!("{what} 초안 {n}개 · 척추뼈: {} · 근육 {}개. 검토·수정한 뒤 Bone ROI 결과를 보세요 (되돌리기 Ctrl+Z 한 번).", d.how, d.muscles.len());
-        audit(&format!("{what},{n},"));
-        true
+        // a vertebra ROI exists on this image if the draft made one or the user drew one
+        let with_vertebra = d.vert.is_some() || self.annots.list(&key).iter().any(|a| a.tag.role == Role::Vertebra && !a.tag.auto);
+        let rois = self.annots.replace_auto(&key, &|a| a.tag.auto, items);
+        DraftStep::Made { rois, muscles: d.muscles.len(), how: d.how, centre: d.centre, with_vertebra }
+    }
+
+    /// Auto-ROI draft for the current image of pane `vi` (button in the ribbon and the panel).
+    pub(super) fn multi_auto_segment(&mut self, vi: usize) -> bool {
+        match self.draft_current(vi, None) {
+            DraftStep::Wait => {
+                self.message = "자동 ROI: 영상을 불러오는 중입니다. 잠시 뒤 다시 누르세요.".into();
+                false
+            }
+            DraftStep::Failed(e) => {
+                self.message = format!("자동 ROI: {e}");
+                false
+            }
+            DraftStep::Made { rois, muscles, how, .. } => {
+                self.message = format!("자동 ROI 초안 {rois}개 · 척추뼈: {how} · 근육 {muscles}개. 검토·수정한 뒤 Bone ROI 결과를 보세요 (되돌리기 Ctrl+Z 한 번).");
+                audit(&format!("자동 ROI,{rois},"));
+                true
+            }
+        }
+    }
+
+    /// Centre of mass of the vertebra ROI(s) the user drew on image `key` (automatic drafts not counted).
+    pub(super) fn manual_vertebra(&self, key: &AKey, dims: (u32, u32)) -> Option<Pos2> {
+        let pts: Vec<Pos2> = self.annots.list(key).iter().filter(|a| a.tag.role == Role::Vertebra && !a.tag.auto).flat_map(|a| annot::roi_points(&a.shape, dims)).collect();
+        (!pts.is_empty()).then(|| centroid(&pts))
+    }
+
+    /// Start drafting every image of the series in pane `vi`.
+    pub(super) fn auto_job_start(&mut self, vi: usize) {
+        let v = &self.views[vi];
+        if v.stack.is_empty() {
+            return;
+        }
+        let total = v.stack.len();
+        self.auto_job = Some(AutoJob {
+            vi,
+            uid: v.series_uid.clone().unwrap_or_default(),
+            total,
+            queue: (0..total).map(|i| (i, false)).collect(),
+            done: 0,
+            slices: 0,
+            rois: 0,
+            muscle_only: 0,
+            centres: vec![None; total],
+            no_vertebra: Vec::new(),
+            skipped: Vec::new(),
+            waited: 0,
+            retried: false,
+        });
+        self.message = format!("시리즈 전체 자동 ROI를 시작합니다 ({total}장)...");
+    }
+
+    /// One frame's worth of the "whole series" job.
+    pub(super) fn auto_job_step(&mut self, ctx: &egui::Context) {
+        let Some(mut job) = self.auto_job.take() else { return };
+        let vi = job.vi;
+        if vi >= self.views.len() || self.views[vi].series_uid.as_deref() != Some(job.uid.as_str()) || self.views[vi].stack.len() != job.total {
+            self.message = "시리즈 전체 자동 ROI: 창의 시리즈가 바뀌어 멈췄습니다.".into();
+            return;
+        }
+        let started = std::time::Instant::now();
+        loop {
+            let Some(&(i, retry)) = job.queue.front() else {
+                // first pass over: slices without a vertebra get the centre of the nearest slice that had one
+                if !job.retried {
+                    job.retried = true;
+                    let need = std::mem::take(&mut job.no_vertebra);
+                    for i in need {
+                        if job.centres.iter().any(|c| c.is_some()) {
+                            job.queue.push_back((i, true));
+                        } else {
+                            job.skipped.push((i, "척추뼈를 찾지 못했습니다".into()));
+                        }
+                    }
+                    if !job.queue.is_empty() {
+                        continue;
+                    }
+                }
+                let mut msg = format!("시리즈 전체 자동 ROI 완료: {}장 중 {}장에 ROI {}개.", job.total, job.slices, job.rois);
+                if job.muscle_only > 0 {
+                    msg += &format!(" 그중 {}장은 척추뼈를 못 찾아 근육만 만들었습니다(Bone ROI 리포트에는 척추뼈 ROI가 있는 장만 나옵니다).", job.muscle_only);
+                }
+                if !job.skipped.is_empty() {
+                    let first = &job.skipped[0];
+                    msg += &format!(" 건너뜀 {}장 (예: {}번 — {}).", job.skipped.len(), first.0 + 1, first.1);
+                }
+                msg += " 초안이니 검토·수정하세요.";
+                self.message = msg;
+                audit(&format!("시리즈 전체 자동 ROI,{},{}", job.slices, job.rois));
+                return;
+            };
+            let hint = if retry {
+                // nearest slice (by index) whose vertebra centre is known
+                (0..job.total).filter_map(|j| job.centres[j].map(|c| ((j as i64 - i as i64).abs(), c))).min_by_key(|x| x.0).map(|x| x.1)
+            } else {
+                None
+            };
+            let keep = self.views[vi].index;
+            self.views[vi].index = i;
+            let step = self.draft_current(vi, hint);
+            self.views[vi].index = keep;
+            match step {
+                DraftStep::Wait => {
+                    job.waited += 1;
+                    if job.waited > 1200 {
+                        job.skipped.push((i, "영상을 불러오지 못했습니다".into()));
+                        job.queue.pop_front();
+                        job.done += 1;
+                        job.waited = 0;
+                    }
+                    break;
+                }
+                DraftStep::Failed(e) => {
+                    job.queue.pop_front();
+                    job.waited = 0;
+                    if !retry && e.contains("척추뼈를 자동으로 찾지 못했습니다") {
+                        job.no_vertebra.push(i);
+                    } else {
+                        job.skipped.push((i, e));
+                        job.done += 1;
+                    }
+                }
+                DraftStep::Made { rois, centre, with_vertebra, .. } => {
+                    job.queue.pop_front();
+                    job.waited = 0;
+                    job.done += 1;
+                    job.slices += 1;
+                    job.rois += rois;
+                    if with_vertebra {
+                        job.centres[i] = Some(centre);
+                    } else {
+                        job.muscle_only += 1;
+                    }
+                }
+            }
+            if started.elapsed() > std::time::Duration::from_millis(30) {
+                break;
+            }
+        }
+        self.message = format!("시리즈 전체 자동 ROI: {} / {}장 처리 중...", job.done.min(job.total), job.total);
+        self.auto_job = Some(job);
+        ctx.request_repaint_after(std::time::Duration::from_millis(30));
+    }
+
+    /// Remove the automatic drafts of every image of the series in pane `vi` (hand-drawn ROIs stay).
+    pub(super) fn clear_auto_series(&mut self, vi: usize) {
+        let keys = self.views[vi].stack.clone();
+        let mut n = 0;
+        for k in &keys {
+            let c = self.annots.list(k).iter().filter(|a| a.tag.auto).count();
+            if c > 0 {
+                self.annots.replace_auto(k, &|a| a.tag.auto, Vec::new());
+                n += c;
+            }
+        }
+        self.message = if n > 0 { format!("이 시리즈의 자동 ROI 초안 {n}개를 지웠습니다. 직접 그린 ROI는 그대로입니다.") } else { "이 시리즈에는 자동 ROI 초안이 없습니다.".into() };
+    }
+
+    /// Buttons and progress of the "whole series" job (panel).
+    pub(super) fn auto_job_ui(&mut self, ui: &mut egui::Ui, vi: usize) {
+        match self.auto_job.as_ref().map(|j| (j.done.min(j.total), j.total)) {
+            Some((done, total)) => {
+                let frac = done as f32 / total.max(1) as f32;
+                ui.horizontal(|ui| {
+                    ui.add(egui::ProgressBar::new(frac).desired_width(170.0).text(format!("{done} / {total}장")));
+                    if ui.button("취소").clicked() {
+                        self.auto_job = None;
+                        self.message = "시리즈 전체 자동 ROI를 멈췄습니다. 만든 초안은 남아 있습니다.".into();
+                    }
+                });
+            }
+            None => {
+                ui.horizontal_wrapped(|ui| {
+                    if ui.button("▦ 시리즈 전체 자동 만들기").on_hover_text("이 창 시리즈의 모든 영상에 척추뼈·근육 ROI 초안을 만듭니다 (영상마다 초안만 교체, 직접 그린 ROI는 유지)").clicked() {
+                        self.auto_job_start(vi);
+                    }
+                    if ui.button("초안 모두 지우기").on_hover_text("이 시리즈의 자동 ROI 초안만 지웁니다").clicked() {
+                        self.clear_auto_series(vi);
+                    }
+                });
+            }
+        }
     }
 
     pub(super) fn multi_panel(&mut self, ui: &mut egui::Ui) {
@@ -731,6 +951,7 @@ impl ViewerApp {
                 self.ribbon_tab = RibbonTab::Muscle;
             }
         });
+        self.auto_job_ui(ui, vi);
         ui.horizontal(|ui| {
             ui.label("근육을 찾는 반경");
             ui.add(egui::DragValue::new(&mut self.multi_auto_radius_mm).range(30.0..=200.0).speed(1.0).suffix(" mm")).on_hover_text("척추뼈 중심에서 이 거리 안의 근육만 자동 ROI로 만듭니다 (복벽·장기를 빼기 위함)");
