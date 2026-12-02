@@ -31,6 +31,84 @@ impl ViewerApp {
         v.kind == MapKind::Ct || v.modality == "CT"
     }
 
+    fn pane_is_ct(&self, vi: usize) -> bool {
+        let v = &self.views[vi];
+        v.kind == MapKind::Ct || v.modality == "CT"
+    }
+
+    /// In the CT·조직 분석 tab a non-CT (MRI) pane shows no tissue colours unless the user forced it.
+    pub(super) fn tissue_blocked(&self, vi: usize) -> bool {
+        self.ribbon_tab == RibbonTab::Tissue && self.views[vi].current().is_some() && !self.pane_is_ct(vi) && !self.views[vi].tissue_force
+    }
+
+    fn modality_text(&self, vi: usize) -> String {
+        match self.views[vi].modality.as_str() {
+            "MR" => "MRI".into(),
+            "" => "CT가 아닌 영상".into(),
+            m => format!("{m} (CT 아님)"),
+        }
+    }
+
+    /// Card over a pane blocked by `tissue_blocked`: "이 영상은 MRI입니다" + 강제 보기.
+    pub(super) fn tissue_blocked_card(&mut self, ui: &mut egui::Ui, vi: usize, rect: Rect) {
+        let card = Rect::from_center_size(rect.center(), Vec2::new((rect.width() - 40.0).clamp(200.0, 420.0), 120.0_f32.min(rect.height() - 20.0)));
+        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(card));
+        let what = self.modality_text(vi);
+        egui::Frame::none()
+            .fill(Color32::from_rgba_unmultiplied(30, 34, 40, 235))
+            .stroke(Stroke::new(1.0_f32, Color32::from_rgb(240, 200, 120)))
+            .rounding(6.0)
+            .inner_margin(12.0)
+            .show(&mut child, |ui| {
+                ui.set_width(card.width() - 24.0);
+                ui.label(RichText::new(format!("이 영상은 {what}입니다")).size(17.0).strong().color(Color32::from_rgb(255, 215, 140)));
+                ui.add_space(2.0);
+                ui.label(RichText::new("CT 조직 분석(HU) 결과를 표시하지 않습니다.").color(Color32::WHITE));
+                ui.add_space(6.0);
+                if ui.button("강제 보기…").clicked() {
+                    self.tissue_force_ask = Some(vi);
+                }
+            });
+    }
+
+    /// Confirmation popup for 강제 보기; only "보기" here turns the colours on for that pane.
+    pub(super) fn tissue_force_window(&mut self, ctx: &egui::Context) {
+        let Some(vi) = self.tissue_force_ask else { return };
+        if vi >= self.views.len() {
+            self.tissue_force_ask = None;
+            return;
+        }
+        let what = self.modality_text(vi);
+        let avail = self.tissue_available(vi);
+        let mut close = false;
+        egui::Window::new("CT 조직 분석 강제 보기")
+            .collapsible(false)
+            .resizable(false)
+            .anchor(Align2::CENTER_CENTER, [0.0, 0.0])
+            .show(ctx, |ui| {
+                ui.set_max_width(380.0);
+                ui.label(RichText::new(format!("이 영상은 {what}입니다.")).strong().color(Color32::from_rgb(255, 215, 140)));
+                ui.label("CT 조직 분석은 CT의 HU 값으로 조직을 나누는 기능입니다. 이 영상에서는 같은 위치 PDFF(IDEAL IQ)로 지방·근육만 나눈 참고용 색칠이 표시되며, CT 결과와 같은 의미가 아닙니다.");
+                if !avail {
+                    ui.label(RichText::new("같은 위치 PDFF 영상이 없어 강제로 켜도 색칠할 수 없습니다.").small().color(Color32::from_rgb(240, 160, 120)));
+                }
+                ui.add_space(6.0);
+                ui.label("그래도 보시겠습니까?");
+                ui.horizontal(|ui| {
+                    if ui.button("강제 보기").clicked() {
+                        self.views[vi].tissue_force = true;
+                        close = true;
+                    }
+                    if ui.button("취소").clicked() || ui.input(|i| i.key_pressed(Key::Escape)) {
+                        close = true;
+                    }
+                });
+            });
+        if close {
+            self.tissue_force_ask = None;
+        }
+    }
+
     /// Does pane `vi` support a tissue overlay (CT, or MRI with a PDFF map on the same plane)?
     pub(super) fn tissue_available(&self, vi: usize) -> bool {
         let k = self.views[vi].kind;

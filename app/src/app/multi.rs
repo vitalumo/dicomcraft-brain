@@ -303,7 +303,7 @@ impl ViewerApp {
         let bone_r2 = th.bone_r2 * (b0 / 1.5).clamp(0.5, 3.0) as f32;
         let sig = {
             let mut hs = std::collections::hash_map::DefaultHasher::new();
-            (&key, self.annots.rev, &self.hema_t1, &self.hema_t2, v.scale_override.map(|s| s.to_bits())).hash(&mut hs);
+            (&key, self.annots.rev, &self.hema_t1, &self.hema_t2, &self.hema_t1s, &self.hema_t2s, v.scale_override.map(|s| s.to_bits())).hash(&mut hs);
             [th.fat_pdff, th.fatty_pdff, bone_r2, th.fluid_t2, th.fluid_pdff, th.t1_fat_min].map(|x| x.to_bits()).hash(&mut hs);
             hs.finish()
         };
@@ -334,8 +334,9 @@ impl ViewerApp {
         };
         let pdff = take(self.multi_map_axis(vi, MapKind::Pdff, &pts), 0, &mut source);
         let r2 = take(self.multi_map_axis(vi, MapKind::R2Star, &pts), 1, &mut source);
-        let t1_raw = take(self.multi_signal_axis(vi, self.hema_t1.as_deref(), &pts), 2, &mut source);
-        let t2_raw = take(self.multi_signal_axis(vi, self.hema_t2.as_deref(), &pts), 3, &mut source);
+        let (t1u, t2u) = self.hema_uids_for_pane(vi);
+        let t1_raw = take(self.multi_signal_axis(vi, t1u.as_deref(), &pts), 2, &mut source);
+        let t2_raw = take(self.multi_signal_axis(vi, t2u.as_deref(), &pts), 3, &mut source);
         let mut note = Vec::new();
 
         // --- foreground: an anatomical signal above 6 % of its bright end

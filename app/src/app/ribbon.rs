@@ -287,8 +287,8 @@ impl ViewerApp {
             RibbonTab::Muscle => self.panel_ctx = PanelCtx::Muscle,
             RibbonTab::Hematoma => {
                 self.panel_ctx = PanelCtx::Hematoma;
-                if self.hema_t1.is_none() || self.hema_t2.is_none() {
-                    self.hema_autopick();
+                if (self.hema_t1.is_none() || self.hema_t2.is_none()) && (self.hema_t1s.is_none() || self.hema_t2s.is_none()) {
+                    self.hema_autopick_all();
                 }
                 self.show_hema = true;
                 self.hema_overlay = true;
@@ -304,7 +304,7 @@ impl ViewerApp {
             RibbonTab::Multi => {
                 self.panel_ctx = PanelCtx::Multi;
                 if self.hema_t1.is_none() && self.hema_t2.is_none() {
-                    self.hema_autopick();
+                    self.hema_autopick_all();
                 }
                 self.show_multi = true;
                 self.multi_overlay = true;
@@ -709,46 +709,49 @@ impl ViewerApp {
     // Hematoma analysis
     // --------------------------------------------------------------------------------------
     fn ribbon_hema(&mut self, ui: &mut Ui) {
-        group(ui, "영상", |ui| {
-            let list = self.study_series();
-            for which in [true, false] {
-                let (icon, label) = if which { ("T1", "T1 영상 ▾") } else { ("T2", "T2 영상 ▾") };
-                let cur = if which { self.hema_t1.clone() } else { self.hema_t2.clone() };
-                let tip = cur.as_deref().map(|u| self.series_label(u)).unwrap_or_else(|| "고르지 않음".into());
-                let r = big(ui, icon, label, cur.is_some(), &tip);
-                let mut pick: Option<String> = None;
-                dropdown(ui, if which { "t1" } else { "t2" }, r, |ui| {
-                    ui.label(RichText::new(if which { "T1 강조 영상" } else { "T2 강조 영상" }).strong());
-                    if list.is_empty() {
-                        ui.label("열린 검사가 없습니다");
-                    }
-                    for (u, l, _) in &list {
-                        if ui.selectable_label(cur.as_deref() == Some(u.as_str()), l).clicked() {
-                            pick = Some(u.clone());
+        let list = self.study_series();
+        for plane in 0..2usize {
+            let (pname, pkey) = if plane == 0 { ("Axial", "ax") } else { ("Sagittal", "sag") };
+            group(ui, &format!("{pname} 영상"), |ui| {
+                let (c1, c2) = self.hema_pair(plane);
+                for which in [true, false] {
+                    let (icon, label) = if which { ("T1", "T1 영상 ▾") } else { ("T2", "T2 영상 ▾") };
+                    let cur = if which { c1.clone() } else { c2.clone() };
+                    let tip = cur.as_deref().map(|u| self.series_label(u)).unwrap_or_else(|| "고르지 않음".into());
+                    let r = big(ui, icon, label, cur.is_some(), &format!("{pname}: {tip}"));
+                    let mut pick: Option<Option<String>> = None;
+                    dropdown(ui, &format!("{pkey}{}", if which { "t1" } else { "t2" }), r, |ui| {
+                        ui.label(RichText::new(format!("{pname} {}", if which { "T1 강조 영상" } else { "T2 강조 영상" })).strong());
+                        if list.is_empty() {
+                            ui.label("열린 검사가 없습니다");
                         }
+                        if ui.selectable_label(cur.is_none(), "쓰지 않음").clicked() {
+                            pick = Some(None);
+                        }
+                        for (u, l, _) in &list {
+                            if ui.selectable_label(cur.as_deref() == Some(u.as_str()), l).clicked() {
+                                pick = Some(Some(u.clone()));
+                            }
+                        }
+                    });
+                    if let Some(u) = pick {
+                        self.hema_set(plane, which, u);
+                        close_popup(ui);
                     }
+                }
+                column(ui, |ui| {
+                    if small(ui, "★", "자동 선택", false, &format!("검사에서 {pname} T1·T2 시리즈를 이름과 방향으로 고릅니다")).clicked() {
+                        self.hema_autopick(plane);
+                    }
+                    if small(ui, "⇔", "나란히 보기", false, &format!("{pname} T1은 왼쪽, T2는 오른쪽 창에 같은 위치로")).clicked() {
+                        self.hema_side_by_side(plane);
+                    }
+                    let t1 = c1.as_deref().map(|u| self.series_label(u)).unwrap_or_else(|| "T1 ?".into());
+                    let t2 = c2.as_deref().map(|u| self.series_label(u)).unwrap_or_else(|| "T2 ?".into());
+                    ui.label(RichText::new(format!("{t1} · {t2}")).small().weak());
                 });
-                if let Some(u) = pick {
-                    if which {
-                        self.hema_t1 = Some(u);
-                    } else {
-                        self.hema_t2 = Some(u);
-                    }
-                    close_popup(ui);
-                }
-            }
-            column(ui, |ui| {
-                if small(ui, "★", "자동 선택", false, "검사에서 T1·T2 시리즈를 이름과 방향으로 고릅니다").clicked() {
-                    self.hema_autopick();
-                }
-                if small(ui, "⇔", "나란히 보기", false, "T1은 왼쪽, T2는 오른쪽 창에 같은 위치로").clicked() {
-                    self.hema_side_by_side();
-                }
-                let t1 = self.hema_t1.as_deref().map(|u| self.series_label(u)).unwrap_or_else(|| "T1 ?".into());
-                let t2 = self.hema_t2.as_deref().map(|u| self.series_label(u)).unwrap_or_else(|| "T2 ?".into());
-                ui.label(RichText::new(format!("{t1} · {t2}")).small().weak());
             });
-        });
+        }
         group(ui, "기준 조직", |ui| {
             let on = self.tool == Tool::Annot(AnnTool::Ellipse) && self.draw_role == Role::Reference;
             if big(ui, "◎", "정상 근육", on, "T1·T2 신호를 비교할 정상 근육에 타원을 그립니다 (없으면 영상 중앙값)").clicked() {
@@ -862,8 +865,8 @@ impl ViewerApp {
                         close_popup(ui);
                     }
                 }
-                if small(ui, "★", "T1·T2 자동 선택", false, "검사에서 T1·T2 시리즈를 이름과 방향으로 고릅니다").clicked() {
-                    self.hema_autopick();
+                if small(ui, "★", "T1·T2 자동 선택", false, "검사에서 Axial·Sagittal T1·T2 시리즈를 이름과 방향으로 고릅니다").clicked() {
+                    self.hema_autopick_all();
                 }
             });
         });
@@ -1014,14 +1017,20 @@ impl ViewerApp {
 
     fn ribbon_tissue(&mut self, ui: &mut Ui) {
         let vi = self.active;
-        let avail = self.analysis() && self.tissue_available(vi);
+        let blocked = self.tissue_blocked(vi);
+        let avail = self.analysis() && self.tissue_available(vi) && !blocked;
         group(ui, "조직 색칠", |ui| {
             if big_ex(ui, "🎨", "조직 색칠", self.show_tissue, avail, "CT는 HU로, MRI는 PDFF로 조직을 자동으로 색칠합니다 (켜고 끄기)").clicked() {
                 self.show_tissue = !self.show_tissue;
             }
             column(ui, |ui| {
                 ui.add(egui::Slider::new(&mut self.tissue_alpha, 0.15..=1.0).text("진하기").show_value(false));
-                if !avail {
+                if blocked {
+                    ui.label(RichText::new(if self.views[vi].modality == "MR" { "이 영상은 MRI입니다 · 표시 안 함" } else { "CT가 아닌 영상 · 표시 안 함" }).small().color(Color32::from_rgb(240, 200, 120)));
+                    if ui.small_button("강제 보기…").on_hover_text("확인 창에서 '강제 보기'를 누르면 이 창에 색칠을 표시합니다").clicked() {
+                        self.tissue_force_ask = Some(vi);
+                    }
+                } else if !avail {
                     ui.label(RichText::new("CT 또는 같은 위치 PDFF 필요").small().color(Color32::from_rgb(240, 200, 120)));
                 } else {
                     ui.label(RichText::new(if self.active_is_ct() { "CT: HU 기준" } else { "MRI: PDFF 기준 (지방/근육)" }).small().weak());

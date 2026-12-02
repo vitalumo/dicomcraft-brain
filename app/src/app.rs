@@ -19,6 +19,8 @@ use crate::render;
 use crate::hematoma;
 
 mod hema;
+mod fatgrade;
+mod legend;
 mod multi;
 mod ribbon;
 mod tissue;
@@ -204,6 +206,8 @@ struct View {
     hema_tex_sig: u64,
     tissue_tex: Option<TextureHandle>,
     tissue_tex_sig: u64,
+    /// CT tissue analysis on a non-CT (MRI) series: the user confirmed "강제 보기" for this series
+    tissue_force: bool,
     multi_tex: Option<TextureHandle>,
     multi_tex_sig: u64,
 }
@@ -249,6 +253,7 @@ impl Default for View {
             hema_tex_sig: 0,
             tissue_tex: None,
             tissue_tex_sig: 0,
+            tissue_force: false,
             multi_tex: None,
             multi_tex_sig: 0,
         }
@@ -364,6 +369,9 @@ pub struct ViewerApp {
     hema_overlay: bool,
     hema_t1: Option<String>,
     hema_t2: Option<String>,
+    /// sagittal T1 / T2 pair (hema_t1 / hema_t2 are the axial pair)
+    hema_t1s: Option<String>,
+    hema_t2s: Option<String>,
     hema_th: hematoma::Thresholds,
     hema_median: bool,
     /// true = only inside the hematoma ROIs, false = the whole slice
@@ -387,6 +395,8 @@ pub struct ViewerApp {
     multi_conf_alpha: bool,
     multi_hide: std::collections::HashSet<u8>,
     multi_cache: RefCell<HashMap<AKey, (u64, Rc<MultiMap>)>>,
+    /// pane whose "강제 보기" (CT tissue analysis on MRI) waits for confirmation in the popup
+    tissue_force_ask: Option<usize>,
     /// (hematoma, tissue, multimodal) overlay switches last frame: only one colour overlay at a time
     overlay_prev: (bool, bool, bool),
     /// automatic muscle ROIs are limited to this distance from the vertebra centre, mm
@@ -522,6 +532,8 @@ impl ViewerApp {
             hema_overlay: true,
             hema_t1: None,
             hema_t2: None,
+            hema_t1s: None,
+            hema_t2s: None,
             hema_th: hematoma::Thresholds::default(),
             hema_median: true,
             hema_scope_roi: true,
@@ -544,6 +556,7 @@ impl ViewerApp {
             multi_hide: Default::default(),
             multi_cache: RefCell::new(HashMap::new()),
             overlay_prev: (true, false, false),
+            tissue_force_ask: None,
             multi_auto_radius_mm: 85.0,
             auto_job: None,
             vol3d: vol3d::Vol3d::default(),
@@ -643,6 +656,9 @@ impl ViewerApp {
         let v = &mut self.views[vi];
         let same = v.series_uid.as_deref() == Some(series.uid.as_str());
         v.series_uid = Some(series.uid.clone());
+        if !same {
+            v.tissue_force = false;
+        }
         v.modality = series.modality.clone();
         let kind_changed = v.kind != series.kind;
         v.kind = series.kind;
@@ -1532,9 +1548,13 @@ impl ViewerApp {
         if hema_on {
             self.draw_hema_overlay(ui, vi, rect);
         }
-        let tissue_on = self.analysis() && self.show_tissue && self.tissue_available(vi);
+        let tissue_blocked = self.analysis() && self.show_tissue && self.tissue_blocked(vi);
+        let tissue_on = self.analysis() && self.show_tissue && !tissue_blocked && self.tissue_available(vi);
         if tissue_on {
             self.draw_tissue_overlay(ui, vi, rect);
+        }
+        if tissue_blocked {
+            self.tissue_blocked_card(ui, vi, rect);
         }
         // not over a colour map (PDFF / R2* in colour): the two colour codes would mix
         let multi_on = self.analysis() && self.multi_overlay && !color_mode && self.multi_available(vi);
@@ -2028,6 +2048,10 @@ impl ViewerApp {
         self.draw_overlay(&painter, vi, rect, Some((&img, c2, w2, hover_val)));
         if color_mode {
             draw_color_bar(&painter, rect, self.views[vi].cmap, c - w / 2.0, c + w / 2.0, kind);
+        }
+        if self.show_overlay {
+            let legends = self.pane_legends(vi, color_mode, c - w / 2.0, c + w / 2.0, hema_on, tissue_on, multi_on);
+            self.draw_pane_legends(&painter, rect, &legends);
         }
         if !img.notes.is_empty() {
             let badge = Rect::from_min_size(rect.center_top() + Vec2::new(-36.0, 4.0), Vec2::new(72.0, 20.0));
@@ -3644,6 +3668,32 @@ impl ViewerApp {
             }
         }
 
+        // --- muscle PDFF against the literature bands (muscle ROIs; else every general ROI)
+        let pdff_metric = if kind == MapKind::Pdff {
+            Some(Metric::Own)
+        } else if self.partner(a, MapKind::Pdff).is_some() {
+            Some(Metric::MapOf(MapKind::Pdff))
+        } else {
+            None
+        };
+        if let Some(m) = pdff_metric {
+            let has_muscle = rois.iter().any(|(x, _, _)| x.tag.role == Role::Muscle);
+            let graded: Vec<(String, Color32, f64)> = rois
+                .iter()
+                .enumerate()
+                .filter(|(_, (x, _, _))| if has_muscle { x.tag.role == Role::Muscle } else { x.tag.role == Role::General })
+                .filter_map(|(i, (x, pts, e))| {
+                    let s = self.metric_stats(a, m, pts, frame)?;
+                    let t = e.text();
+                    let label = if t.is_empty() { format!("ROI {}", i + 1) } else { format!("ROI {} {t}", i + 1) };
+                    Some((label, x.tag.role.color(), s.mean))
+                })
+                .collect();
+            if !graded.is_empty() {
+                fatgrade::pdff_grade_section(ui, &graded);
+            }
+        }
+
         // --- details per ROI (classification can be corrected here)
         let mut tag_changes: Vec<(u64, RoiTag)> = Vec::new();
         let mut roi_deletes: Vec<u64> = Vec::new();
@@ -4543,7 +4593,7 @@ impl eframe::App for ViewerApp {
         if self.test_multi > 0 && self.pick.is_empty() && self.lib.scanning == 0 && !self.lib.has_demo() {
             let a = self.active;
             if self.hema_t1.is_none() && self.hema_t2.is_none() {
-                self.hema_autopick();
+                self.hema_autopick_all();
             }
             self.multi_overlay = true;
             if self.ribbon_tab != RibbonTab::Multi {
@@ -4588,8 +4638,8 @@ impl eframe::App for ViewerApp {
         }
         if self.test_hema && self.pick.is_empty() && self.lib.scanning == 0 && !self.lib.has_demo() {
             self.test_hema = false;
-            self.hema_autopick();
-            self.hema_side_by_side();
+            self.hema_autopick_all();
+            self.hema_side_by_side(if self.hema_t1.is_some() && self.hema_t2.is_some() { 0 } else { 1 });
             self.hema_scope_roi = false;
             // DV_TEST_HEMA="hx0,hy0,hx1,hy1;rx0,ry0,rx1,ry1": hematoma and reference ellipses on
             // pane 1 as fractions of the image; the result is then limited to the hematoma ROI
@@ -4715,6 +4765,7 @@ impl eframe::App for ViewerApp {
             self.tags_window(ctx);
         }
         self.text_prompt_window(ctx);
+        self.tissue_force_window(ctx);
         self.help_window(ctx);
         self.reg_window(ctx);
         if self.analysis() {

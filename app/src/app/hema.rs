@@ -62,16 +62,53 @@ impl HemaMap {
 }
 
 impl ViewerApp {
+    /// The T1 / T2 pair of a plane: 0 = axial, 1 = sagittal.
+    pub(super) fn hema_pair(&self, plane: usize) -> (Option<String>, Option<String>) {
+        if plane == 0 {
+            (self.hema_t1.clone(), self.hema_t2.clone())
+        } else {
+            (self.hema_t1s.clone(), self.hema_t2s.clone())
+        }
+    }
+
+    pub(super) fn hema_set(&mut self, plane: usize, t1: bool, uid: Option<String>) {
+        match (plane, t1) {
+            (0, true) => self.hema_t1 = uid,
+            (0, false) => self.hema_t2 = uid,
+            (_, true) => self.hema_t1s = uid,
+            (_, false) => self.hema_t2s = uid,
+        }
+    }
+
+    /// Pane `vi` shows a chosen series: (plane, is T1).
+    pub(super) fn hema_slot(&self, vi: usize) -> Option<(usize, bool)> {
+        let uid = self.views.get(vi)?.series_uid.as_deref()?;
+        for plane in 0..2 {
+            let (t1, t2) = self.hema_pair(plane);
+            if t1.as_deref() == Some(uid) {
+                return Some((plane, true));
+            }
+            if t2.as_deref() == Some(uid) {
+                return Some((plane, false));
+            }
+        }
+        None
+    }
+
     /// Pane `vi` shows the chosen T1 (Some(true)) or T2 (Some(false)) series.
     pub(super) fn hema_role(&self, vi: usize) -> Option<bool> {
-        let uid = self.views.get(vi)?.series_uid.as_deref()?;
-        if self.hema_t1.as_deref() == Some(uid) {
-            Some(true)
-        } else if self.hema_t2.as_deref() == Some(uid) {
-            Some(false)
-        } else {
-            None
-        }
+        self.hema_slot(vi).map(|x| x.1)
+    }
+
+    /// T1 / T2 series for pane `vi`: the pair (axial or sagittal) with an image on that pane's plane.
+    pub(super) fn hema_uids_for_pane(&self, vi: usize) -> (Option<String>, Option<String>) {
+        let v = &self.views[vi];
+        let Some(g) = v.geoms.get(v.index).copied().flatten() else { return self.hema_pair(0) };
+        let on = |u: &Option<String>| u.as_deref().map(|u| self.image_on_plane(u, &g, &v.frame_of_ref, 3.0).is_some()).unwrap_or(false);
+        let pick = |a: Option<String>, b: Option<String>| if on(&a) { a } else if on(&b) { b } else { a.or(b) };
+        let (a1, a2) = self.hema_pair(0);
+        let (s1, s2) = self.hema_pair(1);
+        (pick(a1, s1), pick(a2, s2))
     }
 
     /// Pane the hematoma panel reports on: the active pane if it shows T1 or T2, else the first one that does.
@@ -108,11 +145,25 @@ impl ViewerApp {
             .collect()
     }
 
-    /// Choose T1 and T2 series from the descriptions, preferring the active pane's direction.
-    pub(super) fn hema_autopick(&mut self) {
-        let a = self.active;
-        let my = self.views[a].geoms.get(self.views[a].index).copied().flatten();
+    /// Choose the axial and the sagittal T1 / T2 pairs.
+    pub(super) fn hema_autopick_all(&mut self) {
+        self.hema_autopick(0);
+        let m0 = self.message.clone();
+        self.hema_autopick(1);
+        self.message = format!("Axial — {m0}  ·  Sagittal — {}", self.message);
+    }
+
+    /// Choose T1 and T2 series of one plane (0 = axial, 1 = sagittal) from descriptions and DICOM direction.
+    pub(super) fn hema_autopick(&mut self, plane: usize) {
         let list = self.study_series();
+        // the image normal points along z for axial, along x for sagittal
+        let axis = if plane == 0 { 2 } else { 0 };
+        let my: Option<Geom> = list.iter().filter_map(|x| x.2).find(|g| {
+            let n = g.normal();
+            let a = n[axis].abs();
+            a >= n[0].abs() && a >= n[1].abs() && a >= n[2].abs()
+        });
+        let pname: [&str; 2] = if plane == 0 { ["ax", "tra"] } else { ["sag", "sag"] };
         let score = |desc: &str, g: &Option<Geom>, want: &str| -> Option<i32> {
             let d = desc.to_lowercase();
             if !d.contains(want) {
@@ -125,10 +176,14 @@ impl ViewerApp {
                 }
             }
             let mut s = 0;
-            if let (Some(g), Some(m)) = (g, my) {
-                if g.parallel_to(&m) {
-                    s += 4;
-                }
+            match (g, my) {
+                (Some(g), Some(m)) if g.parallel_to(&m) => s += 4,
+                // a series of the other plane is not a candidate
+                (Some(_), Some(_)) => return None,
+                _ => {}
+            }
+            if pname.iter().any(|p| d.contains(p)) {
+                s += 2;
             }
             for weak in ["stir", "flair", "flex", "fs", "fat sat", "c-t", "t-l"] {
                 if d.contains(weak) {
@@ -153,18 +208,18 @@ impl ViewerApp {
         };
         let t1 = best("t1", None);
         let t2 = best("t2", t1.as_ref().map(|x| &x.1));
-        self.hema_t1 = t1.map(|x| x.0);
-        self.hema_t2 = t2.map(|x| x.0);
-        self.message = match (&self.hema_t1, &self.hema_t2) {
-            (Some(a), Some(b)) => format!("T1: {} · T2: {} 를 골랐습니다.", self.series_label(a), self.series_label(b)),
-            _ => "T1 또는 T2 시리즈를 찾지 못했습니다. 리본에서 직접 고르세요.".into(),
+        self.hema_set(plane, true, t1.map(|x| x.0));
+        self.hema_set(plane, false, t2.map(|x| x.0));
+        self.message = match self.hema_pair(plane) {
+            (Some(a), Some(b)) => format!("T1: {} · T2: {} 를 골랐습니다.", self.series_label(&a), self.series_label(&b)),
+            _ => format!("{} T1 또는 T2 시리즈를 찾지 못했습니다. 리본에서 직접 고르세요.", if plane == 0 { "Axial" } else { "Sagittal" }),
         };
     }
 
-    /// Show the T1 series in pane 1 and the T2 series in pane 2, on the same slice.
-    pub(super) fn hema_side_by_side(&mut self) {
-        let (Some(t1), Some(t2)) = (self.hema_t1.clone(), self.hema_t2.clone()) else {
-            self.message = "먼저 T1과 T2 영상을 고르세요.".into();
+    /// Show the T1 series of a plane in pane 1 and its T2 series in pane 2, on the same slice.
+    pub(super) fn hema_side_by_side(&mut self, plane: usize) {
+        let (Some(t1), Some(t2)) = self.hema_pair(plane) else {
+            self.message = format!("먼저 {} T1과 T2 영상을 고르세요.", if plane == 0 { "Axial" } else { "Sagittal" });
             return;
         };
         let (Some(r1), Some(r2)) = (self.find_series(&t1), self.find_series(&t2)) else { return };
@@ -294,11 +349,12 @@ impl ViewerApp {
 
     /// The stage map of the image in pane `vi` (cached until ROIs or settings change).
     pub(super) fn hema_map(&self, vi: usize) -> Result<Rc<HemaMap>, String> {
-        let base_is_t1 = self.hema_role(vi).ok_or("이 창은 T1·T2로 고른 시리즈가 아닙니다")?;
+        let (plane, base_is_t1) = self.hema_slot(vi).ok_or("이 창은 T1·T2로 고른 시리즈가 아닙니다")?;
         let v = &self.views[vi];
         let key = v.current().cloned().ok_or("영상 없음")?;
         let g = v.geoms.get(v.index).copied().flatten().ok_or("영상에 위치 정보(DICOM 좌표)가 없어 T1·T2를 맞출 수 없습니다")?;
-        let other_uid = if base_is_t1 { self.hema_t2.clone() } else { self.hema_t1.clone() }.ok_or("T1과 T2 영상을 모두 고르세요")?;
+        let (p1, p2) = self.hema_pair(plane);
+        let other_uid = if base_is_t1 { p2 } else { p1 }.ok_or("T1과 T2 영상을 모두 고르세요")?;
         let uid = v.series_uid.clone().unwrap_or_default();
         let (okey, og, dist) = self
             .image_on_plane(&other_uid, &g, &v.frame_of_ref, 3.0)
@@ -546,22 +602,34 @@ impl ViewerApp {
         // 1. images
         ui.separator();
         ui.label(RichText::new("1. 영상").strong());
-        let t1 = self.hema_t1.as_deref().map(|u| self.series_label(u)).unwrap_or_else(|| "고르지 않음".into());
-        let t2 = self.hema_t2.as_deref().map(|u| self.series_label(u)).unwrap_or_else(|| "고르지 않음".into());
-        egui::Grid::new("hema_imgs").num_columns(2).spacing([8.0, 2.0]).show(ui, |ui| {
+        let lab = |u: Option<String>| u.as_deref().map(|u| self.series_label(u)).unwrap_or_else(|| "고르지 않음".into());
+        let rows: Vec<(&str, String, String)> = (0..2)
+            .map(|p| {
+                let (a, b) = self.hema_pair(p);
+                (if p == 0 { "Axial" } else { "Sagittal" }, lab(a), lab(b))
+            })
+            .collect();
+        egui::Grid::new("hema_imgs").num_columns(3).spacing([8.0, 2.0]).show(ui, |ui| {
+            ui.label("");
             ui.label(RichText::new("T1").strong());
-            ui.label(t1);
-            ui.end_row();
             ui.label(RichText::new("T2").strong());
-            ui.label(t2);
             ui.end_row();
+            for (n, a, b) in rows {
+                ui.label(RichText::new(n).strong());
+                ui.label(a);
+                ui.label(b);
+                ui.end_row();
+            }
         });
         ui.horizontal(|ui| {
             if ui.button("자동 선택").clicked() {
-                self.hema_autopick();
+                self.hema_autopick_all();
             }
-            if ui.button("⇔ 나란히 보기").on_hover_text("T1을 왼쪽, T2를 오른쪽 창에 같은 위치로 띄웁니다").clicked() {
-                self.hema_side_by_side();
+            if ui.button("⇔ Axial 나란히").on_hover_text("Axial T1을 왼쪽, T2를 오른쪽 창에 같은 위치로 띄웁니다").clicked() {
+                self.hema_side_by_side(0);
+            }
+            if ui.button("⇔ Sag 나란히").on_hover_text("Sagittal T1을 왼쪽, T2를 오른쪽 창에 같은 위치로 띄웁니다").clicked() {
+                self.hema_side_by_side(1);
             }
         });
 
