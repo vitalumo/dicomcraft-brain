@@ -33,14 +33,18 @@ function Get-Title([string]$t) {
     $first
 }
 
+$rustc = Join-Path (Split-Path $Cargo -Parent) 'rustc.exe'
+if (-not (Test-Path $rustc)) { $rustc = 'rustc' }
+# the toolchain that builds the program: GNU links the MinGW runtime, MSVC does not
+$triple = ((& $rustc -vV) | Where-Object { $_ -like 'host:*' } | Select-Object -First 1) -replace '^host:\s*', ''
+if (-not $triple) { $triple = 'x86_64-pc-windows-gnu' }
+$isGnu = $triple -like '*-gnu'
 Push-Location $app
 try {
-    $meta = & $Cargo metadata --format-version 1 --filter-platform x86_64-pc-windows-gnu | ConvertFrom-Json
+    $meta = & $Cargo metadata --format-version 1 --filter-platform $triple | ConvertFrom-Json
     if ($LASTEXITCODE -ne 0) { throw 'cargo metadata failed' }
 }
 finally { Pop-Location }
-$rustc = Join-Path (Split-Path $Cargo -Parent) 'rustc.exe'
-if (-not (Test-Path $rustc)) { $rustc = 'rustc' }
 $sysroot = (& $rustc --print sysroot).Trim()
 $stdLic = Join-Path $sysroot 'share\doc\rust\licenses'
 $std = @{}
@@ -129,11 +133,13 @@ $mingw = Join-Path $PSScriptRoot 'licenses\MinGW-w64-runtime.txt'
 $rtFiles = New-Object System.Collections.ArrayList
 if (Test-Path $mingw) { [void]$rtFiles.Add(@{ name = 'MinGW-w64 runtime licence (COPYING.MinGW-w64-runtime.txt)'; text = Read-Text $mingw }) }
 if ($std['GCC-exception-3.1']) { [void]$rtFiles.Add(@{ name = 'libgcc: GPL-3.0 with the GCC Runtime Library Exception 3.1'; text = $std['GCC-exception-3.1'] }) }
+if ($isGnu) {
 [void]$entries.Add(@{
         pkg     = [pscustomobject]@{ name = 'MinGW-w64 런타임 (winpthreads, CRT), libgcc'; version = ''; license = 'MinGW-w64 runtime licence (MIT/BSD 계열), GPL-3.0 + GCC Runtime Library Exception'; repository = 'https://www.mingw-w64.org/'; authors = @('the mingw-w64 project', 'Free Software Foundation') }
         files   = $rtFiles
         special = $true
     })
+}
 
 $slicer = Join-Path $PSScriptRoot 'licenses\3D-Slicer-License.txt'
 if (Test-Path $slicer) {

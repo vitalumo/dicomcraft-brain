@@ -21,9 +21,18 @@ try {
     # target folders from app\.cargo\config.toml (ASCII paths; the GNU linker cannot use the project path)
     $mainTarget = 'C:\Users\BUMIN\cargo-target\pacsplusdv'
     $coreTarget = 'C:\Users\BUMIN\cargo-target\pacsplusdv-core'
+    # another PC: DV_TARGET_ROOT=<ASCII folder> puts both builds under it (e.g. an MSVC toolchain
+    # PC, where RUSTFLAGS="-C target-feature=+crt-static" avoids needing the VC++ runtime)
+    if ($env:DV_TARGET_ROOT) {
+        $mainTarget = Join-Path $env:DV_TARGET_ROOT 'rel'
+        $coreTarget = Join-Path $env:DV_TARGET_ROOT 'core'
+    }
 
+    $env:CARGO_TARGET_DIR = $mainTarget
     & $cargo build --release
-    if ($LASTEXITCODE -ne 0) { throw 'release build failed' }
+    $code = $LASTEXITCODE
+    Remove-Item Env:CARGO_TARGET_DIR
+    if ($code -ne 0) { throw 'release build failed' }
     $env:CARGO_TARGET_DIR = $coreTarget
     & $cargo build --release --no-default-features
     $code = $LASTEXITCODE
@@ -31,6 +40,7 @@ try {
     if ($code -ne 0) { throw 'basic release build failed' }
 
     $stage = Join-Path $env:TEMP 'DicomViewer-stage'
+    if ($env:DV_TARGET_ROOT) { $stage = Join-Path $env:DV_TARGET_ROOT 'stage' }
     if (Test-Path $stage) { Remove-Item $stage -Recurse -Force }
     New-Item -ItemType Directory $stage | Out-Null
     Copy-Item (Join-Path $mainTarget 'release\dicom-viewer.exe') (Join-Path $stage 'dicom-viewer.exe')
