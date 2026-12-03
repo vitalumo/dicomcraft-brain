@@ -121,6 +121,32 @@ fn union(p: &mut [usize], a: usize, b: usize) {
 
 /// Group, sort and measure. `w` = image width (pixels), `sx` / `sy` pixel spacing, `dz` slice
 /// spacing (mm). Slices next to each other in `sl` are neighbours in space.
+/// [`find_bleeds`] with the blood thresholds raised by how far this scan's parenchyma median
+/// (`pref`, see [`crate::brain::parenchyma_ref`]) lies above the typical 33 HU. Never lowered:
+/// a darker scan keeps the fixed thresholds. Returns the bleeds and the shift, HU.
+pub fn find_bleeds_ref(sl: &[SliceSummary], w: usize, sx: f64, sy: f64, dz: f64, s: &Settings, pref: Option<f64>) -> (Vec<Bleed>, f64) {
+    let shift = pref.map(|p| (p - crate::brain::PARENCHYMA_TYPICAL).clamp(0.0, 20.0)).unwrap_or(0.0);
+    // each slice's own parenchyma median: beam hardening between the petrous bones raises the
+    // whole posterior fossa by 10–20 HU, so blood there must stand out against that slice
+    // (a hematoma is a small part of a slice's parenchyma and barely moves its median)
+    let slice_shift: Vec<f64> = sl
+        .iter()
+        .map(|x| crate::brain::slice_shift(&x.hist).map(|d| d.max(shift)).unwrap_or(shift))
+        .collect();
+    if slice_shift.iter().all(|d| *d < 1.0) {
+        return (find_bleeds(sl, w, sx, sy, dz, s), 0.0);
+    }
+    let mut s2 = *s;
+    s2.dense += shift;
+    s2.hem_mean_min += shift;
+    let sl2: Vec<SliceSummary> = sl
+        .iter()
+        .zip(&slice_shift)
+        .map(|(x, d)| SliceSummary { hem: x.hem.iter().filter(|v| v.hu as f64 >= s.dense + d).copied().collect(), hist: Vec::new(), ..x.clone() })
+        .collect();
+    (find_bleeds(&sl2, w, sx, sy, dz, &s2), shift)
+}
+
 pub fn find_bleeds(sl: &[SliceSummary], w: usize, sx: f64, sy: f64, dz: f64, s: &Settings) -> Vec<Bleed> {
     // global voxel numbering
     let mut base = Vec::with_capacity(sl.len() + 1);
@@ -184,12 +210,18 @@ pub fn find_bleeds(sl: &[SliceSummary], w: usize, sx: f64, sy: f64, dz: f64, s: 
         let (mut n_shell, mut n_mid, mut n_vent, mut n_ext, mut n_calc) = (0usize, 0usize, 0usize, 0usize, 0usize);
         let (mut max_depth, mut max_rad) = (0.0f64, 0.0f64);
         let mut per_slice: std::collections::BTreeMap<usize, usize> = std::collections::BTreeMap::new();
+        let mut depths: Vec<u16> = Vec::with_capacity(g.len());
+        let mut n_base = 0usize;
         for (k, j) in &g {
+            if sl[*k].closing.expect.is_some() {
+                n_base += 1;
+            }
             let v = sl[*k].hem[*j];
             shu += v.hu as f64;
             mhu = mhu.max(v.hu as f64);
             su += v.u as f64 / 10.0;
             let depth = v.depth as f64 / 10.0;
+            depths.push(v.depth);
             if depth <= s.shell_mm {
                 n_shell += 1;
             }
@@ -213,18 +245,27 @@ pub fn find_bleeds(sl: &[SliceSummary], w: usize, sx: f64, sy: f64, dz: f64, s: 
         let mean_hu = shu / nf;
         let mean_u = su / nf;
         let f = |c: usize| c as f64 / nf;
+        // depth below which 90 % of the voxels lie: a rim of bone partial volume / beam
+        // hardening along the whole convexity is thin almost everywhere, though a few voxels
+        // where it touches cortex or a vein reach deeper
+        depths.sort_unstable();
+        let p90_depth = depths[(depths.len() * 9 / 10).min(depths.len() - 1)] as f64 / 10.0;
         let (kind, reason) = if ml < s.hem_min_ml {
             (Kind::Small, format!("{ml:.2} mL < {:.2} mL", s.hem_min_ml))
         } else if mean_hu < s.hem_mean_min {
             (Kind::Faint, format!("평균 {mean_hu:.0} HU < {:.0} HU", s.hem_mean_min))
         } else if f(n_calc) >= 0.25 {
             (Kind::Calc, format!("{:.0}%가 석회(≥ {:.0} HU) 1.5 mm 안", f(n_calc) * 100.0, s.calc))
-        } else if f(n_shell) >= 0.8 && max_depth <= s.shell_mm + 1.5 {
-            (Kind::Rim, format!("{:.0}%가 두개골 안쪽 면 {:.1} mm 안, 최대 깊이 {max_depth:.1} mm", f(n_shell) * 100.0, s.shell_mm))
+        } else if (f(n_shell) >= 0.8 && max_depth <= s.shell_mm + 1.5) || (f(n_shell) >= 0.5 && p90_depth <= s.shell_mm + 1.5) {
+            (Kind::Rim, format!("{:.0}%가 두개골 안쪽 면 {:.1} mm 안, 90%가 깊이 {p90_depth:.1} mm 안 (최대 {max_depth:.1} mm)", f(n_shell) * 100.0, s.shell_mm))
+        } else if f(n_base) >= 0.5 && f(n_shell) >= 0.4 && p90_depth <= 8.0 {
+            // skull-base slices (their bone ring had to be closed): beam hardening from the
+            // petrous and occipital bone lines the posterior fossa with a hyperdense band
+            (Kind::Rim, format!("{:.0}%가 두개저 영상, {:.0}%가 두개골 안쪽 면 {:.1} mm 안, 90%가 깊이 {p90_depth:.1} mm 안 — 빔 경화 가능 (후두와 경막하 출혈이면 직접 확인)", f(n_base) * 100.0, f(n_shell) * 100.0, s.shell_mm))
         } else if f(n_mid) >= 0.8 && max_rad <= 2.0 {
             (Kind::Falx, format!("{:.0}%가 중심선 4 mm 안, 두께 반경 {max_rad:.1} mm", f(n_mid) * 100.0))
         } else if f(n_shell) >= 0.25 {
-            (Kind::ExtraAxial, format!("{:.0}%가 두개골 안쪽 면을 따라 있음, 두께 {max_depth:.1} mm", f(n_shell) * 100.0))
+            (Kind::ExtraAxial, format!("{:.0}%가 두개골 안쪽 면을 따라 있음, 두께 {max_depth:.1} mm (90%가 {p90_depth:.1} mm 안, 두개저 영상 {:.0}%)", f(n_shell) * 100.0, f(n_base) * 100.0))
         } else if f(n_vent) >= 0.3 {
             (Kind::Ivh, format!("{:.0}%가 뇌실 CSF 2 mm 안", f(n_vent) * 100.0))
         } else if max_rad <= 1.5 && f(n_ext) >= 0.3 {
@@ -433,6 +474,56 @@ mod tests {
         assert!((a - 25.0).abs() < 2.0 && (bb - 25.0).abs() < 2.5, "A {a} B {bb}");
         // image right = patient right for the default orientation
         assert_eq!(x.side, "우");
+    }
+
+    fn run_ref(vol: &[Vec<f32>]) -> Vec<Bleed> {
+        let s = Settings::default();
+        let sl: Vec<SliceSummary> = vol.iter().enumerate().map(|(k, v)| SliceSummary::of(k, &analyze_slice(v, W, W, 1.0, 1.0, None, &s, Closing::default()))).collect();
+        find_bleeds_ref(&sl, W, 1.0, 1.0, 1.0, &s, crate::brain::parenchyma_ref(&sl)).0
+    }
+
+    #[test]
+    fn hot_slices_are_not_blood_but_blood_on_them_is() {
+        // slices 0–7 read 22 HU hot everywhere (beam hardening at the skull base): brain 54 HU
+        let hot = |z: f64| z < 8.0;
+        let vol = volume(24, &|dx, dy, z| {
+            let ball = ((dx + 30.0).powi(2) + (dy - 20.0).powi(2) + (z - 4.0).powi(2)).sqrt() <= 6.0;
+            if ball {
+                Some(if hot(z) { 90.0 } else { 68.0 })
+            } else if hot(z) && !(dx.abs() >= 3.0 && dx.abs() < 10.0 && (-20.0..5.0).contains(&dy)) {
+                Some(54.0)
+            } else {
+                None
+            }
+        });
+        // fixed thresholds: the hot slices' whole parenchyma becomes "blood"
+        let fixed: f64 = run(&vol).iter().filter(|b| b.kind.counted()).map(|b| b.ml).sum();
+        assert!(fixed > 20.0, "fixed {fixed}");
+        // slice-relative thresholds: only the ball (0.9 mL)
+        let b = run_ref(&vol);
+        let counted: Vec<&Bleed> = b.iter().filter(|b| b.kind.counted()).collect();
+        assert_eq!(counted.len(), 1, "{:?}", counted.iter().map(|x| (x.kind, x.ml)).collect::<Vec<_>>());
+        assert!(counted[0].ml > 0.5 && counted[0].ml < 1.2, "{}", counted[0].ml);
+        // a normal scan is unchanged
+        let normal = volume(20, &|dx, dy, z| (((dx + 35.0).powi(2) + (dy - 30.0).powi(2) + (z - 10.0).powi(2)).sqrt() <= 8.0).then_some(65.0));
+        let (a, b): (f64, f64) = (run(&normal).iter().filter(|x| x.kind.counted()).map(|x| x.ml).sum(), run_ref(&normal).iter().filter(|x| x.kind.counted()).map(|x| x.ml).sum());
+        assert!((a - b).abs() < 1e-9, "{a} vs {b}");
+    }
+
+    #[test]
+    fn blood_ramp_is_one_hue_and_rises() {
+        let at = |h: f32| crate::brain::blood_ramp(h);
+        assert!(at(10.0).is_none(), "CSF stays clear");
+        let (brain, blood) = (at(35.0).unwrap(), at(65.0).unwrap());
+        assert!(brain.3 < 50 && blood.3 > 180, "brain veil {} blood {}", brain.3, blood.3);
+        let mut last = 0u16;
+        for h in 18..=90 {
+            let c = at(h as f32).unwrap();
+            let l = c.0 as u16 + c.1 as u16 + c.2 as u16;
+            assert!(l >= last, "lightness falls at {h} HU");
+            assert!(c.0 >= c.1 && c.0 >= c.2, "red hue at {h} HU");
+            last = l;
+        }
     }
 
     #[test]

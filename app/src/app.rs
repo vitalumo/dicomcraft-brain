@@ -26,6 +26,7 @@ mod hema;
 mod fatgrade;
 mod legend;
 mod multi;
+mod nifti_io;
 mod ribbon;
 mod tissue;
 mod vol3d;
@@ -422,6 +423,8 @@ pub struct ViewerApp {
     fracture: fracture::FractureState,
     pub test_brain: bool,
     test_brain_manual: bool,
+    /// NIfTI files whose saved annotations were already looked at
+    nii_seen: std::collections::HashSet<PathBuf>,
     /// GPU volume rendering of a CT series (fills the image area)
     volren: volren::VolRen,
     pub test_vr: bool,
@@ -583,6 +586,7 @@ impl ViewerApp {
             fracture: fracture::FractureState::default(),
             test_brain: false,
             test_brain_manual: false,
+            nii_seen: Default::default(),
             volren: volren::VolRen::default(),
             test_vr: false,
             test_3d: false,
@@ -863,6 +867,7 @@ impl ViewerApp {
     fn cmd_open_files(&mut self, ctx: &egui::Context) {
         if let Some(files) = rfd::FileDialog::new()
             .add_filter("DICOM", &["dcm", "dicom", "ima", "dic"])
+            .add_filter("NIfTI (저장한 분석 포함)", &["gz", "nii"])
             .add_filter("모든 파일", &["*"])
             .pick_files()
         {
@@ -4586,6 +4591,7 @@ impl eframe::App for ViewerApp {
 
         if self.lib.poll() {
             self.refresh_views();
+            self.nifti_restore_new();
             if self.lib.scanning == 0 {
                 self.message = format!(
                     "읽기 완료: 영상 파일 {}개{}",
@@ -4633,10 +4639,62 @@ impl eframe::App for ViewerApp {
             self.brain_goto_evans();
             let a = self.active;
             self.brain_manual_start(a);
+            // DV_TEST_BRAIN_MULTI: a second hand-placed slice must leave the first as it is
+            if std::env::var("DV_TEST_BRAIN_MULTI").is_ok() {
+                let first = self.views[a].index;
+                let uid = self.views[a].series_uid.clone().unwrap_or_default();
+                if let Some(m) = self.brain.manual.iter_mut().find(|m| m.stack_index == first) {
+                    m.p[0].0 -= 6.0;
+                }
+                self.brain_apply_manual();
+                let other = if first > 0 { first - 1 } else { first + 1 };
+                self.views[a].index = other;
+                self.sync_from(a);
+                self.brain_manual_start(a);
+                if let Some(m) = self.brain.manual.iter_mut().find(|m| m.stack_index == other) {
+                    m.p[1].0 += 4.0;
+                }
+                self.brain_apply_manual();
+                self.views[a].index = first;
+                let list: Vec<String> = self.brain.manual_of(&uid).iter().map(|m| format!("{} {:.1}", m.stack_index, m.p[0].0)).collect();
+                let ev = self.brain.run.as_ref().and_then(|r| r.totals.evans.map(|e| format!("{:.4} slice {}", e.0, r.slices[e.1].stack_index))).unwrap_or_default();
+                if let Ok(p) = std::env::var("DV_MULTI_LOG") {
+                    let _ = std::fs::write(p, format!("manual {}\n{}\nevans {}\n", list.len(), list.join("\n"), ev));
+                }
+            }
+            // DV_TEST_NIFTI=<path>: save the series with its results (and with
+            // DV_TEST_NIFTI_REOPEN open the file again beside it)
+            if let Ok(p) = std::env::var("DV_TEST_NIFTI") {
+                let path = PathBuf::from(p);
+                self.message = match self.export_nifti(a, &path) {
+                    Ok(m) => m,
+                    Err(e) => format!("NIfTI 실패: {e}"),
+                };
+                if let Ok(log) = std::env::var("DV_NIFTI_LOG") {
+                    let _ = std::fs::write(log, &self.message);
+                }
+                if std::env::var("DV_TEST_NIFTI_REOPEN").is_ok() {
+                    self.set_layout(1, 2);
+                    self.open_paths(vec![path], ctx);
+                }
+            }
         }
+
         if self.test_brain && self.pick.is_empty() && self.lib.scanning == 0 {
             // works on the built-in head phantom too
             let a = self.active;
+            // DV_TEST_SERIES: the series (description containing this text) to analyse
+            if let Ok(want) = std::env::var("DV_TEST_SERIES") {
+                let want = want.to_lowercase();
+                if let Some(r) = self.lib.all_series().into_iter().find(|r| self.lib.series(*r).map(|s| s.desc.to_lowercase().contains(&want)).unwrap_or(false)) {
+                    if self.views[a].series_uid.as_deref() != self.lib.series(r).map(|s| s.uid.as_str()) {
+                        self.assign(a, r);
+                        self.views[a].index = self.views[a].stack.len() / 2;
+                        self.brain.note.clear();
+                        self.brain_start(a);
+                    }
+                }
+            }
             if self.views[a].current().is_some() {
                 self.test_brain = false;
                 self.select_tab(RibbonTab::Brain);
@@ -4645,6 +4703,12 @@ impl eframe::App for ViewerApp {
                 }
                 if std::env::var("DV_TEST_BRAIN_COG").is_ok() {
                     self.brain.mode = 1;
+                }
+                if std::env::var("DV_TEST_HU").is_ok() {
+                    self.brain.hu_view = true;
+                }
+                if std::env::var("DV_TEST_COR_SRC").map(|s| s == "mpr").unwrap_or(false) {
+                    self.brain.cog.src = cogpanel::CorSrc::Mpr;
                 }
                 self.test_brain_manual = std::env::var("DV_TEST_BRAIN_MANUAL").is_ok();
             }

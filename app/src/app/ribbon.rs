@@ -397,6 +397,10 @@ impl ViewerApp {
             ui.close_menu();
             self.save_report();
         }
+        if ui.button("🧠 NIfTI(.nii.gz)로 저장 — 영상 + 측정·분석 결과...").on_hover_text("지금 창의 시리즈를 영상, 측정·ROI, 분석 결과(뇌 분석 등)와 함께 저장합니다. 파일 열기로 다시 열면 주석이 함께 보입니다").clicked() {
+            ui.close_menu();
+            self.cmd_export_nifti(self.active);
+        }
         if ui.button("💾 측정·ROI 지금 저장").on_hover_text("측정·ROI는 자동으로도 저장되어(약 30초마다, 끝낼 때) 같은 영상을 다시 열면 보입니다").clicked() {
             ui.close_menu();
             self.save_rois_now();
@@ -451,6 +455,14 @@ impl ViewerApp {
                     self.cmd_close_all();
                 }
             });
+        });
+        group(ui, "저장", |ui| {
+            let has = !self.views[self.active].stack.is_empty();
+            if big_ex(ui, "💾", "NIfTI
+저장", false, has, "지금 창의 시리즈를 .nii.gz로 저장합니다: 영상(HU 등 원래 값, 위치 정보) + 모든 측정·ROI·주석 + 분석 결과(CT Brain Evans·부피·출혈 등) + 라벨 영상(_brain, _roi) + 같은 내용의 .json.
+[파일] 열기로 다시 열면 주석과 Evans 선이 함께 보여, 지금 결과와 나란히 비교할 수 있습니다.").clicked() {
+                self.cmd_export_nifti(self.active);
+            }
         });
         group(ui, "화면 배치", |ui| {
             for pair in [[("1×1", 1, 1), ("2×1", 2, 1)], [("1×2", 1, 2), ("2×2", 2, 2)]] {
@@ -1188,6 +1200,8 @@ impl ViewerApp {
             column(ui, |ui| {
                 ui.checkbox(&mut self.brain.overlay, "구역 색칠");
                 ui.checkbox(&mut self.brain.lines, "Evans 측정선");
+                ui.checkbox(&mut self.brain.hu_view, "HU 연속 보기 (출혈)")
+                    .on_hover_text("두개강 안을 HU에 따라 한 색(빨강)의 밝기로 칠합니다. 뇌(20–40 HU)는 어두운 막, 응고된 급성 혈액(55–90 HU)은 밝게 — 경계(40–55 HU)는 빈혈·초급성 출혈·얇은 축외 혈종에서 보입니다. 축내/축외는 HU가 아니라 위치·모양으로 구분됩니다.");
                 ui.add(egui::Slider::new(&mut self.brain.alpha, 0.15..=1.0).text("진하기").show_value(false));
             });
             column(ui, |ui| {
@@ -1207,6 +1221,13 @@ impl ViewerApp {
                     });
                 }
             });
+        });
+        group(ui, "저장", |ui| {
+            let has = self.brain.run.as_ref().map(|r| self.views[vi].series_uid.as_deref() == Some(r.uid.as_str())).unwrap_or(false);
+            if big_ex(ui, "💾", "결과 NIfTI
+저장", false, ct, if has { "영상 + 뇌 분석 결과(자동·수동 Evans 마커, 중심선, 부피, 출혈) + 측정·ROI를 .nii.gz로 저장합니다. 구역(뇌실·CSF·뇌·출혈)은 _brain.nii.gz 라벨 영상으로 따로 저장됩니다. 다시 열면 저장 당시 표시가 보입니다." } else { "뇌 분석을 먼저 실행하면 결과도 함께 저장됩니다 (지금은 영상과 측정·ROI만)" }).clicked() {
+                self.cmd_export_nifti(vi);
+            }
         });
         group(ui, "이동", |ui| {
             let has = self.brain.run.as_ref().map(|r| r.totals.evans.is_some()).unwrap_or(false);

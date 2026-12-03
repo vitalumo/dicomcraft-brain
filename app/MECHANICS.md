@@ -516,3 +516,66 @@ check, also on the built-in phantom. Rules in `src/vessel.rs` (4 tests), UI in `
   the MTA view then use this image.
 * Check: `DV_TEST_DEMO_COR=1` adds a coronal series of the demo phantom; with `--test-brain` and
   `DV_TEST_BRAIN_COG=1` the view picks it automatically.
+
+## Hand-placed Evans on several slices; NIfTI export and re-import (round 23)
+
+* Bug fixed: the hand-placed Evans measurement was one slot. Dragging the automatic markers of a
+  second slice started a new measurement and threw the first away, and a run of another series
+  (or switching the active pane to it) cleared it. Now `BrainState::manual` holds one entry per
+  (series, slice); a run keeps them. Series Evans = the slice marked ★ [대표로], else the largest
+  hand-placed index; midline shift = the largest hand-placed shift. Each slice can be reset to its
+  automatic lines or deleted on its own; [모두 자동으로 되돌리기] clears the series.
+  Check: `--test-brain` with `DV_TEST_BRAIN_MANUAL=1 DV_TEST_BRAIN_MULTI=1 DV_MULTI_LOG=<file>`.
+* NIfTI (`src/nifti.rs`, 2 tests; `src/app/nifti_io.rs`): Home [💾 NIfTI 저장], CT Brain
+  [결과 NIfTI 저장] and the File menu save the series of the active pane:
+  `name.nii.gz` (slices parallel to the shown one, sorted along the normal; int16 when every value
+  is whole, else float32; sform and qform in RAS from the DICOM LPS geometry, the slice step from
+  first to last position so a gantry tilt is kept), `name_brain.nii.gz` (uint8: CT Brain classes
+  1–6, counted hemorrhages 10+), `name_roi.nii.gz` (uint8, one value per area ROI) and
+  `name.json`. The JSON (also in a header extension, code 6) has the source (patient, study,
+  series), slice → file / frame, every annotation (shape, role, length / area), the CT Brain totals,
+  every slice's Evans lines (automatic, or hand-placed with `manual: true`) and the hemorrhages,
+  and the label meanings.
+* Opening a `.nii` / `.nii.gz` (File open, folder, drag): read as a series of the same patient /
+  study (from the JSON), so it sits beside the original; any other NIfTI-1 opens as its own study.
+  The saved annotations come back on its slices, with the hand-placed (and the series) Evans lines
+  as plain measurements and a "저장본 Evans" note; hand-placed Evans become editable markers again
+  once CT Brain runs on the file. Not re-imported when the file's images already have annotations.
+  Check: `DV_TEST_NIFTI=<path.nii.gz>` (with the manual check) writes the files; open the file
+  with `--test-brain` to see it restored.
+
+## Callosal angle on real coronal images; continuous HU view; scan-relative blood thresholds (round 24)
+
+- Callosal angle (`cog::callosal_angle`). Each side's roof is the top edge of that side's
+  ventricle component (mask closed by ~1 mm; native series re-judged on 0.75 mm box-mean HU
+  near the ventricles). The roof's apex — its highest column — must lie within 8 mm of the
+  midline, otherwise the plane shows no callosal angle (frontal horns pointing up, trigones far
+  apart). When both roofs are flat or rise towards the side, the result is `flat`: shown as
+  "≥ 170° (지붕 평탄)", the opposite of the narrow iNPH angle, never as a number.
+- Plane position: a calcified pineal (≥ 120 HU, within 5 mm of the midline, mid-height, 45 mm
+  behind to 10 mm in front of the cavity centre) puts the plane 5 mm in front of it (posterior
+  commissure); without one, the ventricles' centre of mass. The automatic plane searches for a
+  measurable angle (±9 mm with a pineal, else −30…+12 mm) and falls back to the nearest flat one.
+- Phantom ventricles now have roofs falling ~38° beside a 3 mm septum (demo angle ≈ 105°).
+  Checks: `DV_COR_DUMP=<png>` (`DV_TEST_COR_SRC=mpr` for the reformat), `DV_COR_SWEEP=<png>`
+  (12 native coronal slices with lines).
+- Blood thresholds follow the scan. `brain::parenchyma_ref` = median HU of brain + hyperdense
+  voxels (per-slice 1-HU histograms); the shift above the typical 33 HU (0–20) raises both the
+  voxel threshold (44) and the mean threshold (50). Each slice also uses its own median when
+  higher (0–25): beam hardening between the petrous bones lifts the posterior fossa 10–20 HU.
+  Never lowered (anaemia is a reason to look yourself, not to lower the rule for everyone).
+- Rim rule: a group ≥ 50 % within the 2 mm shell whose 90th-percentile depth is ≤ 3.5 mm is
+  skull rim (a few deep voxels no longer make the whole rim an extra-axial bleed); a group ≥ 50 %
+  on skull-base slices (ring had to be closed), ≥ 40 % in the shell, p90 depth ≤ 8 mm is rim
+  (beam hardening), with a note to check a posterior-fossa subdural yourself.
+  On the 2025-10-21 test head CT: 218.8 mL of "hemorrhage" → 1.3 mL (small frontal spots).
+- HU 연속 보기 (ribbon): inside the cavity, one red hue whose lightness and opacity follow a
+  logistic centred at 52 HU (after the slice shift): < 18 HU clear, brain a faint veil
+  (alpha ~25 at 35 HU), 55–90 HU bright, > 100 HU neutral grey. 3×3 mean (cavity only) against
+  noise. A colour bar on the pane labels the ranges in this slice's HU; counted bleeds get their
+  kind and mean HU. Intra- vs extra-axial is by location (bleed rules), not HU.
+- Panel "HU 범위 · 감별 참고 (문헌)": blood HU vs haematocrit (New & Aronow 1976), SDH ageing,
+  intra/extra-axial shapes, hypertensive ICH sites and PRES, dialysis (anaemia, SDH risk,
+  atrophy, calcification), glioma limits on NCCT, periventricular low density (iNPH,
+  transependymal oedema, small-vessel disease, GBM) — what NCCT HU can and cannot tell.
+  Check: `DV_TEST_HU=1`, `DV_GO_BLEED=<n>` (jumps to bleed n, prints its rule), `DV_PREF_LOG=1`.

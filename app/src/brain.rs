@@ -44,6 +44,50 @@ pub enum BClass {
     Other = 6,
 }
 
+/// Continuous HU view inside the cavity: one hue (red) whose brightness and opacity follow a
+/// logistic curve centred at 52 HU, so the 20–40 HU of brain stays a faint dark veil and the
+/// 55–90 HU of clotted blood stands out bright. Below 18 HU (CSF, oedema, fat, air): nothing.
+/// Above 100 HU (calcification, bone): a neutral grey so it is not read as blood.
+pub const HU_RAMP_LO: f32 = 18.0;
+pub const HU_RAMP_HI: f32 = 90.0;
+pub fn blood_ramp(hu: f32) -> Option<(u8, u8, u8, u8)> {
+    if hu < HU_RAMP_LO {
+        return None;
+    }
+    if hu > 100.0 {
+        return Some((200, 200, 205, 150));
+    }
+    let s = |h: f32| 1.0 / (1.0 + (-(h - 52.0) / 6.0).exp());
+    let e = ((s(hu.min(HU_RAMP_HI)) - s(HU_RAMP_LO)) / (s(HU_RAMP_HI) - s(HU_RAMP_LO))).clamp(0.0, 1.0);
+    // dark red → saturated red → light red: one hue, rising lightness
+    let (r, g, b) = if e < 0.7 {
+        let t = e / 0.7;
+        (70.0 + 185.0 * t, 8.0 + 22.0 * t, 14.0 + 16.0 * t)
+    } else {
+        let t = (e - 0.7) / 0.3;
+        (255.0, 30.0 + 180.0 * t, 30.0 + 160.0 * t)
+    };
+    // the veil over brain stays faint (alpha ~25 at 35 HU), blood nearly opaque
+    Some((r as u8, g as u8, b as u8, (20.0 + 230.0 * e.powf(1.3)) as u8))
+}
+
+/// How far a slice's parenchyma median lies above the typical 33 HU (0–25 HU), from its
+/// histogram; `None` when the slice has too little parenchyma to tell.
+pub fn slice_shift(hist: &[u32]) -> Option<f64> {
+    let n: u64 = hist.iter().map(|c| *c as u64).sum();
+    if n < 2000 {
+        return None;
+    }
+    let mut c = 0u64;
+    for (i, k) in hist.iter().enumerate() {
+        c += *k as u64;
+        if c * 2 >= n {
+            return Some((i as f64 + 0.5 - PARENCHYMA_TYPICAL).clamp(0.0, 25.0));
+        }
+    }
+    None
+}
+
 pub const ALL: [BClass; NB] = [BClass::Outside, BClass::Vent, BClass::Ext, BClass::Brain, BClass::Dense, BClass::Calc, BClass::Other];
 
 impl BClass {
@@ -73,6 +117,60 @@ impl BClass {
         }
     }
 }
+
+pub const HIST_N: usize = 128;
+
+/// This scan's parenchyma reference: the median HU of brain + hyperdense voxels over all
+/// closed slices. Scanners, kV and reconstruction shift brain HU by up to ~10 HU (dual-energy
+/// mixed images, beam hardening near the skull base), so fixed blood thresholds misfire; this
+/// lets them follow the scan. The mix of grey (~37–41 HU) and white matter (~25–32 HU) usually
+/// gives 30–36 HU.
+pub fn parenchyma_ref(sl: &[SliceSummary]) -> Option<f64> {
+    let mut h = vec![0u64; HIST_N];
+    for s in sl.iter().filter(|s| s.closed) {
+        for (a, b) in h.iter_mut().zip(&s.hist) {
+            *a += *b as u64;
+        }
+    }
+    let n: u64 = h.iter().sum();
+    if n < 1000 {
+        return None;
+    }
+    let mut c = 0;
+    for (i, k) in h.iter().enumerate() {
+        c += k;
+        if c * 2 >= n {
+            return Some(i as f64 + 0.5);
+        }
+    }
+    None
+}
+
+/// Percentiles (0–1) of the parenchyma histogram over all closed slices.
+pub fn parenchyma_pct(sl: &[SliceSummary], ps: &[f64]) -> Vec<f64> {
+    let mut h = vec![0u64; HIST_N];
+    for s in sl.iter().filter(|s| s.closed) {
+        for (a, b) in h.iter_mut().zip(&s.hist) {
+            *a += *b as u64;
+        }
+    }
+    let n: u64 = h.iter().sum::<u64>().max(1);
+    ps.iter()
+        .map(|p| {
+            let mut c = 0;
+            for (i, k) in h.iter().enumerate() {
+                c += k;
+                if c as f64 >= *p * n as f64 {
+                    return i as f64 + 0.5;
+                }
+            }
+            HIST_N as f64
+        })
+        .collect()
+}
+
+/// Typical parenchyma median the default thresholds were set against, HU.
+pub const PARENCHYMA_TYPICAL: f64 = 33.0;
 
 /// HU boundaries (ascending) and the CSF-location rule.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -236,6 +334,8 @@ pub struct SliceResult {
     pub hem: Vec<HemVox>,
     pub closing: Closing,
     pub note: Option<&'static str>,
+    /// histogram of parenchyma HU (brain + hyperdense classes), 1-HU bins from 0 HU
+    pub hist: Vec<u32>,
 }
 
 impl SliceResult {
@@ -329,7 +429,7 @@ fn unit(v: (f64, f64)) -> (f64, f64) {
 pub fn analyze_slice(hu_in: &[f32], w: usize, h: usize, sx: f64, sy: f64, orient: Option<Orient>, s: &Settings, closing: Closing) -> SliceResult {
     let n = w * h;
     let px_mm2 = sx * sy;
-    let mut r = SliceResult { w, h, class: vec![0; n], closed: false, counts: [0; NB], px_mm2, sx, sy, axes: None, evans: None, peri: None, hem: Vec::new(), closing, note: None };
+    let mut r = SliceResult { w, h, class: vec![0; n], closed: false, counts: [0; NB], px_mm2, sx, sy, axes: None, evans: None, peri: None, hem: Vec::new(), closing, note: None, hist: Vec::new() };
     if n == 0 || hu_in.len() < n {
         r.note = Some("영상 크기가 맞지 않습니다");
         return r;
@@ -441,6 +541,12 @@ pub fn analyze_slice(hu_in: &[f32], w: usize, h: usize, sx: f64, sy: f64, orient
             BClass::Calc
         };
         r.class[i] = c as u8;
+        if matches!(c, BClass::Brain | BClass::Dense) && (0.0..HIST_N as f64).contains(&v) {
+            if r.hist.is_empty() {
+                r.hist = vec![0; HIST_N];
+            }
+            r.hist[v as usize] += 1;
+        }
     }
     // ventricles: CSF regions that stay away from the inner table
     let not_cavity: Vec<bool> = cavity.iter().map(|c| !c).collect();
@@ -676,6 +782,7 @@ pub struct SliceSummary {
     pub closing: Closing,
     pub expect: Option<(f64, f64, f64)>,
     pub axes: Option<Axes>,
+    pub hist: Vec<u32>,
 }
 
 impl SliceSummary {
@@ -684,7 +791,7 @@ impl SliceSummary {
         for (i, m) in mm2.iter_mut().enumerate() {
             *m = r.counts[i] as f64 * r.px_mm2;
         }
-        SliceSummary { stack_index, closed: r.closed, mm2, evans: r.evans, peri: r.peri, hem: r.hem.clone(), closing: r.closing, expect: r.expect(), axes: r.axes }
+        SliceSummary { stack_index, closed: r.closed, mm2, evans: r.evans, peri: r.peri, hem: r.hem.clone(), closing: r.closing, expect: r.expect(), axes: r.axes, hist: r.hist.clone() }
     }
 }
 

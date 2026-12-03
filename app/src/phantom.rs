@@ -27,10 +27,15 @@ fn value(i: usize, j: usize, t: f32, k: usize) -> f32 {
             if ellipse(x, y, 0.0, -0.0184, 0.6624 * scale, 0.874 * scale, 0.0) {
                 val = 35.0; // brain
             }
-            if ellipse(x, y, 0.22, 0.0, 0.11 * scale, 0.31 * scale, -18.0) {
+            // ventricles: from 20 % of the height up to a roof that falls ~38° towards the
+            // sides from beside the midline (so a coronal view has a callosal angle, ~105°)
+            // (the two bodies lie beside a 3 mm septum)
+            let roof = 0.72 - 0.75 * (x.abs() - 0.03).max(0.0);
+            let in_vent = t >= 0.2 && t <= roof && x.abs() >= 0.013;
+            if in_vent && ellipse(x, y, 0.14, 0.0, 0.11 * scale, 0.31 * scale, -18.0) {
                 val = 8.0; // ventricles
             }
-            if ellipse(x, y, -0.22, 0.0, 0.16 * scale, 0.41 * scale, 18.0) {
+            if in_vent && ellipse(x, y, -0.16, 0.0, 0.15 * scale, 0.41 * scale, 18.0) {
                 val = 8.0;
             }
             if ellipse(x, y, 0.0, 0.35, 0.21, 0.25, 0.0) {

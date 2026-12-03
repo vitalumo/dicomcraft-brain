@@ -335,6 +335,9 @@ fn person_name(s: &str) -> String {
 }
 
 pub fn read_header(path: &Path) -> LoadResult<Header> {
+    if crate::nifti::is_nifti(path) {
+        return crate::nifti::header(path);
+    }
     let (obj, notes) = open_any(path, false)?;
     let ts = obj.meta().transfer_syntax().trim_end_matches(['\0', ' ']).to_string();
     let o: &InMemDicomObject = &obj;
@@ -687,6 +690,9 @@ fn read_params(o: &InMemDicomObject, pixel_len: Option<usize>, notes: &mut Vec<S
 
 /// Decode a whole file.
 pub fn decode_file(path: &Path) -> LoadResult<Image> {
+    if crate::nifti::is_nifti(path) {
+        return crate::nifti::image(path);
+    }
     let res = catch_unwind(AssertUnwindSafe(|| decode_file_inner(path)));
     match res {
         Ok(r) => r,
@@ -1387,7 +1393,7 @@ pub fn collect_files(root: &Path, out: &mut Vec<PathBuf>, skipped: &mut usize, l
             }
             if p.is_dir() {
                 stack.push(p);
-            } else if looks_like_dicom(&p) {
+            } else if looks_like_dicom(&p) || crate::nifti::is_nifti(&p) {
                 out.push(p);
             } else {
                 *skipped += 1;

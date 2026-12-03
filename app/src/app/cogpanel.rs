@@ -22,7 +22,8 @@ pub(super) struct CogState {
     pub mmse: Option<u8>,
     pub moca: Option<u8>,
     pub tint: bool,
-    auto_t: Option<(u64, Option<f64>)>,
+    /// automatic plane position and whether it came from a calcified pineal
+    auto_t: Option<(u64, Option<f64>, bool)>,
     cor: Option<(u64, Rc<Coronal>, Option<CallosalAngle>)>,
     tex: Option<(u64, egui::TextureHandle)>,
     /// source of the coronal image, and the chosen slice of a coronal series (None = automatic)
@@ -30,6 +31,8 @@ pub(super) struct CogState {
     pub cor_slice: Option<usize>,
     /// native coronal: (key, image, angle, how classified) or a message
     native: Option<(u64, Result<(Rc<Coronal>, Option<CallosalAngle>, &'static str), String>)>,
+    /// slice of the coronal series shown (the automatic search may move off the automatic one)
+    native_i: usize,
 }
 
 struct Card {
@@ -78,17 +81,44 @@ impl ViewerApp {
         let mut ca: Option<CallosalAngle> = None;
         let mut cor: Option<Rc<Coronal>> = None;
         let mut t_auto = None;
+        let mut pineal = false;
         if let (Some(v), Some(ax)) = (&vol, axes) {
             if self.brain.cog.auto_t.as_ref().map(|a| a.0) != Some(run_key) {
-                self.brain.cog.auto_t = Some((run_key, cog::ventricle_centre_t(v, ax.c, ax.ant)));
+                self.brain.cog.auto_t = Some(match cog::pineal_t(v, ax.c, ax.ant, ax.left) {
+                    Some(t) => (run_key, Some(t + cog::PC_FROM_PINEAL_MM), true),
+                    None => (run_key, cog::ventricle_centre_t(v, ax.c, ax.ant), false),
+                });
             }
             t_auto = self.brain.cog.auto_t.as_ref().and_then(|a| a.1);
+            pineal = self.brain.cog.auto_t.as_ref().map(|a| a.2).unwrap_or(false);
             let tpos = t_auto.unwrap_or(0.0) + self.brain.cog.t_adj;
             let key = run_key ^ tpos.to_bits().rotate_left(17);
             if self.brain.cog.cor.as_ref().map(|c| c.0) != Some(key) {
-                let c = Rc::new(cog::coronal(v, ax.c, ax.ant, ax.left, tpos, 80.0));
-                let a = cog::callosal_angle(&c);
-                self.brain.cog.cor = Some((key, c, a));
+                let mut c = cog::coronal(v, ax.c, ax.ant, ax.left, tpos, 80.0);
+                let mut a = cog::callosal_angle(&c);
+                // automatic position: when no angle can be measured there, the nearest plane
+                // where one can; failing that, the nearest with flat roofs (a wide angle)
+                if a.as_ref().map(|a| a.flat).unwrap_or(true) && self.brain.cog.t_adj == 0.0 {
+                    let mut flat_at: Option<(cog::Coronal, CallosalAngle)> = a.clone().map(|x| (c.clone(), x));
+                    for d in cog::ca_search(pineal) {
+                        let c2 = cog::coronal(v, ax.c, ax.ant, ax.left, tpos + d, 80.0);
+                        match cog::callosal_angle(&c2) {
+                            Some(a2) if !a2.flat => {
+                                c = c2;
+                                a = Some(a2);
+                                flat_at = None;
+                                break;
+                            }
+                            Some(a2) if flat_at.is_none() => flat_at = Some((c2, a2)),
+                            _ => {}
+                        }
+                    }
+                    if let Some((c2, a2)) = flat_at {
+                        c = c2;
+                        a = Some(a2);
+                    }
+                }
+                self.brain.cog.cor = Some((key, Rc::new(c), a));
             }
             if let Some((_, c, a)) = &self.brain.cog.cor {
                 cor = Some(c.clone());
@@ -116,13 +146,14 @@ impl ViewerApp {
                     d(*a).partial_cmp(&d(*b)).unwrap_or(std::cmp::Ordering::Equal)
                 })
                 .unwrap_or(0);
-            let i = self.brain.cog.cor_slice.unwrap_or(auto_i).min(cs.slices.len() - 1);
-            let (key, g) = cs.slices[i].clone();
+            let want = self.brain.cog.cor_slice.unwrap_or(auto_i).min(cs.slices.len() - 1);
             let nkey = {
                 let mut hs = std::collections::hash_map::DefaultHasher::new();
-                (run_key, &cs.uid, i, super::brain::settings_sig(&self.brain.st)).hash(&mut hs);
-                for a in self.annots.list(&key).iter().filter(|a| a.tag.role == Role::Skull) {
-                    a.id.hash(&mut hs);
+                (run_key, &cs.uid, want, self.brain.cog.cor_slice.is_some(), super::brain::settings_sig(&self.brain.st)).hash(&mut hs);
+                for (key, _) in &cs.slices {
+                    for a in self.annots.list(key).iter().filter(|a| a.tag.role == Role::Skull) {
+                        a.id.hash(&mut hs);
+                    }
                 }
                 hs.finish()
             };
@@ -131,15 +162,71 @@ impl ViewerApp {
                 None => true,
             };
             if stale {
-                let r = self.cog_native_coronal(&key, g, &f, vol.as_deref()).map(|(c, how)| {
-                    let a = cog::callosal_angle(&c);
-                    (Rc::new(c), a, how)
-                });
-                if matches!(&r, Err(e) if e.starts_with("불러오는")) {
-                    ui.ctx().request_repaint_after(std::time::Duration::from_millis(50));
+                // the chosen slice; when automatic and the roofs cannot be traced on it, the
+                // nearest slice (up to 4 either side) where they can
+                // up to ±16 mm in ~2 mm steps, behind first (the posterior commissure usually
+                // lies behind the ventricles' centre of mass)
+                let mut tries = vec![want];
+                if self.brain.cog.cor_slice.is_none() && cs.slices.len() > 1 {
+                    let nn = cs.slices[0].1.normal();
+                    let gap = ((cs.slices[0].1.position_along(nn) - cs.slices[cs.slices.len() - 1].1.position_along(nn)).abs() / (cs.slices.len() - 1) as f64).max(0.3);
+                    let step = ((2.0 / gap).round() as isize).max(1);
+                    for mm in cog::ca_search(pineal) {
+                        let j = want as isize + (mm / gap).round() as isize * step.signum();
+                        if j >= 0 && (j as usize) < cs.slices.len() && !tries.contains(&(j as usize)) {
+                            tries.push(j as usize);
+                        }
+                    }
                 }
+                let mut first: Option<Result<(Rc<Coronal>, Option<CallosalAngle>, &'static str), String>> = None;
+                let mut found = None;
+                let mut flat_found = None;
+                for j in tries {
+                    let (key, g) = cs.slices[j].clone();
+                    let r = self.cog_native_coronal(&key, g, &f, vol.as_deref());
+                    if matches!(&r, Err(e) if e.starts_with("불러오는")) {
+                        ui.ctx().request_repaint_after(std::time::Duration::from_millis(50));
+                        first = Some(r.map(|_| unreachable!()));
+                        break;
+                    }
+                    let r = r.map(|(c, how)| {
+                        let a = cog::callosal_angle(&c);
+                        (Rc::new(c), a, how)
+                    });
+                    match &r {
+                        Ok((_, Some(a), _)) if !a.flat => {
+                            found = Some((j, r));
+                            break;
+                        }
+                        Ok((_, Some(_), _)) if flat_found.is_none() => {
+                            flat_found = Some((j, r));
+                            continue;
+                        }
+                        _ => {}
+                    }
+                    if first.is_none() {
+                        self.brain.cog.native_i = j;
+                        first = Some(r);
+                    }
+                }
+                if found.is_none() && !matches!(&first, Some(Err(_))) {
+                    found = flat_found;
+                }
+                let r = match found {
+                    Some((j, r)) => {
+                        self.brain.cog.native_i = j;
+                        r
+                    }
+                    None => {
+                        if first.as_ref().map(|r| r.is_err()).unwrap_or(true) {
+                            self.brain.cog.native_i = want;
+                        }
+                        first.unwrap_or_else(|| Err("관상면 없음".into()))
+                    }
+                };
                 self.brain.cog.native = Some((nkey, r));
             }
+            let i = self.brain.cog.native_i.min(cs.slices.len() - 1);
             cor = None;
             ca = None;
             if let Some((_, Ok((c, a, _)))) = &self.brain.cog.native {
@@ -147,6 +234,82 @@ impl ViewerApp {
                 ca = a.clone();
             }
             native_info = Some((cs.label.clone(), i, auto_i, cs.slices.len(), 0.0));
+            // check hook: a strip of coronal slices around the automatic one (ventricles tinted)
+            if let Ok(p) = std::env::var("DV_COR_SWEEP") {
+                let js: Vec<usize> = (0..12).map(|k| (auto_i as isize - 55 + k * 6).clamp(0, cs.slices.len() as isize - 1) as usize).collect();
+                let mut tiles = Vec::new();
+                let mut ok = true;
+                for j in &js {
+                    let (key, g) = cs.slices[*j].clone();
+                    match self.cog_native_coronal(&key, g, &f, vol.as_deref()) {
+                        Ok((c, _)) => {
+                            let a = cog::callosal_angle(&c);
+                            tiles.push((c, a));
+                        }
+                        Err(_) => ok = false,
+                    }
+                }
+                if ok && !tiles.is_empty() {
+                    let (tw, th) = (tiles[0].0.w as u32, tiles[0].0.h as u32);
+                    let mut buf = image::RgbImage::new(tw * 4, th * 3);
+                    for (n, (c, a)) in tiles.iter().enumerate() {
+                        let (ox, oy) = ((n as u32 % 4) * tw, (n as u32 / 4) * th);
+                        for (i, (h, k)) in c.hu.iter().zip(&c.cls).enumerate() {
+                            let (x, y) = ((i % c.w) as u32, (i / c.w) as u32);
+                            if x >= tw || y >= th {
+                                continue;
+                            }
+                            let g = ((*h / 80.0).clamp(0.0, 1.0) * 255.0) as u8;
+                            let px = if *k == 1 { [g / 3, g / 3, 255] } else { [g, g, g] };
+                            buf.put_pixel(ox + x, oy + y, image::Rgb(px));
+                        }
+                        if let Some(a) = a {
+                            for l in [a.right, a.left] {
+                                for s in 0..=200 {
+                                    let t = s as f32 / 200.0;
+                                    let (x, y) = (l.0 .0 + (l.1 .0 - l.0 .0) * t, l.0 .1 + (l.1 .1 - l.0 .1) * t);
+                                    if x >= 0.0 && y >= 0.0 && (x as u32) < tw && (y as u32) < th {
+                                        buf.put_pixel(ox + x as u32, oy + y as u32, image::Rgb([255, 230, 0]));
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    let _ = buf.save(&p);
+                    let txt: Vec<String> = js.iter().zip(&tiles).map(|(j, (_, a))| format!("{j}: {:?}", a.as_ref().map(|a| (a.deg.round(), a.slopes.0.round(), a.slopes.1.round())))).collect();
+                    let _ = std::fs::write(format!("{p}.txt"), txt.join("
+"));
+                } else {
+                    ui.ctx().request_repaint();
+                }
+            }
+        }
+        // check hook: the coronal image used, ventricle pixels tinted, as PNG
+        if let (Ok(p), Some(c)) = (std::env::var("DV_COR_DUMP"), &cor) {
+            let mut buf = image::RgbImage::new(c.w as u32, c.h as u32);
+            for (i, (h, k)) in c.hu.iter().zip(&c.cls).enumerate() {
+                let g = ((*h / 80.0).clamp(0.0, 1.0) * 255.0) as u8;
+                let px = match *k {
+                    1 => [g / 3, g / 3, 255],
+                    2 => [0, 180, 180],
+                    _ => [g, g, g],
+                };
+                buf.put_pixel((i % c.w) as u32, (i / c.w) as u32, image::Rgb(px));
+            }
+            if let Some(a) = &ca {
+                for l in [a.right, a.left] {
+                    for s in 0..=100 {
+                        let t = s as f32 / 100.0;
+                        let (x, y) = (l.0 .0 + (l.1 .0 - l.0 .0) * t, l.0 .1 + (l.1 .1 - l.0 .1) * t);
+                        if x >= 0.0 && y >= 0.0 && (x as u32) < buf.width() && (y as u32) < buf.height() {
+                            buf.put_pixel(x as u32, y as u32, image::Rgb([255, 230, 0]));
+                        }
+                    }
+                }
+            }
+            let _ = buf.save(&p);
+            let _ = std::fs::write(format!("{p}.txt"), format!("{:?}
+{}", ca.as_ref().map(|a| (a.deg, a.slopes)), native_info.as_ref().map(|n| format!("slice {} auto {} of {}", n.1, n.2, n.3)).unwrap_or("mpr".into())));
         }
         let profile = vol.as_ref().map(|v| cog::csf_profile(v)).unwrap_or_default();
         let conv = cog::band_mean(&profile, 0.8, 1.0);
@@ -188,18 +351,19 @@ impl ViewerApp {
         });
         cards.push(Card {
             title: "뇌량각 (수두증 · iNPH)",
-            value: ca.as_ref().map(|c| format!("{:.0}°", c.deg)).unwrap_or("—".into()),
+            value: ca.as_ref().map(|c| if c.flat { "≥ 170° (지붕 평탄)".to_string() } else { format!("{:.0}°", c.deg) }).unwrap_or("—".into()),
             status: match &ca {
                 Some(c) if c.deg < 90.0 => WARN,
                 Some(_) => OK,
                 None => GREY,
             },
             verdict: match &ca {
+                Some(c) if c.flat => "넓음: 양쪽 뇌실 지붕이 평탄·외측으로 상승 (좁은 각 아님)".into(),
                 Some(c) if c.deg < 90.0 => "좁음: iNPH에서 보이는 소견".into(),
                 Some(_) => "90° 이상".into(),
                 None => "측정 불가: 관상면에서 양쪽 뇌실 지붕을 찾지 못했거나 값이 비정상 (30–170° 밖)".into(),
             },
-            rule: "Ishii 2008 (Eur Radiol 18:2678): 후교련을 지나 AC–PC에 수직인 관상면에서 잼. 90° 기준은 흔히 인용되나 원문 미확인. 이 프로그램은 두개강 장축에 수직인 면, 뇌실 무게중심 위치로 근사 — 아래 그림에서 선을 확인하세요".into(),
+            rule: "Ishii 2008 (Eur Radiol 18:2678): 후교련을 지나 AC–PC에 수직인 관상면에서 잼. 90° 기준은 흔히 인용되나 원문 미확인. 이 프로그램은 두개강 장축에 수직인 면을 쓰고, 위치는 송과체 석회가 보이면 그 5 mm 앞(후교련 근사), 없으면 뇌실 무게중심. 거기서 지붕이 안 잡히면 주변(주로 뒤쪽 30 mm까지)을 찾습니다. 90° 기준: Ishii 2008의 정상군 평균 − 2 SD. 아래 그림에서 선을 확인하세요".into(),
         });
         let mta = match (self.brain.cog.mta_l, self.brain.cog.mta_r) {
             (Some(l), Some(r)) => Some((l as f64 + r as f64) / 2.0),
@@ -320,7 +484,7 @@ impl ViewerApp {
                     if ui.add(egui::Slider::new(&mut sel, 0..=n - 1).text("슬라이스 (뒤 → 앞)")).changed() {
                         self.brain.cog.cor_slice = Some(sel);
                     }
-                    if ui.small_button("자동 위치").on_hover_text("뇌실 무게중심(후교련 근사)에 가장 가까운 관상 슬라이스").clicked() {
+                    if ui.small_button("자동 위치").on_hover_text("후교련 근사(송과체 석회 5 mm 앞, 없으면 뇌실 무게중심)에 가장 가까운 관상 슬라이스. 거기서 지붕이 안 잡히면 주변 슬라이스").clicked() {
                         self.brain.cog.cor_slice = None;
                     }
                     ui.checkbox(&mut self.brain.cog.tint, "뇌실·고랑 색");
@@ -337,7 +501,7 @@ impl ViewerApp {
                     None => {}
                 }
                 if let Some(a) = &ca {
-                    ui.label(RichText::new(format!("뇌량각 {:.0}° = 180° − 우측 지붕 기울기 {:.0}° − 좌측 {:.0}°", a.deg, a.slopes.0, a.slopes.1)).small());
+                    ui.label(RichText::new(cog_angle_text(a)).small());
                 } else {
                     ui.label(RichText::new("이 슬라이스에서 뇌량각을 재지 못했습니다 (양쪽 측뇌실 지붕이 보이는 슬라이스로 옮겨 보세요).").small().weak());
                 }
@@ -350,7 +514,7 @@ impl ViewerApp {
                 (Some(c), _) => {
                     ui.horizontal_wrapped(|ui| {
                         ui.add(egui::Slider::new(&mut self.brain.cog.t_adj, -50.0..=50.0).step_by(1.0).text("앞(+)/뒤(−) 이동").suffix(" mm"))
-                            .on_hover_text("자동 위치(뇌실 무게중심, 후교련 근사)에서 옮깁니다. 해마·측두각을 보려면 앞으로 1–2 cm");
+                            .on_hover_text("자동 위치(송과체 석회 5 mm 앞, 없으면 뇌실 무게중심 — 후교련 근사)에서 옮깁니다. 해마·측두각을 보려면 앞으로 1–2 cm");
                         if ui.small_button("자동 위치").clicked() {
                             self.brain.cog.t_adj = 0.0;
                         }
@@ -368,7 +532,7 @@ impl ViewerApp {
                         .weak(),
                     );
                     if let Some(a) = &ca {
-                        ui.label(RichText::new(format!("뇌량각 {:.0}° = 180° − 우측 지붕 기울기 {:.0}° − 좌측 {:.0}°", a.deg, a.slopes.0, a.slopes.1)).small());
+                        ui.label(RichText::new(cog_angle_text(a)).small());
                     }
                 }
                 (None, _) if vol.is_none() => {
@@ -512,11 +676,19 @@ impl ViewerApp {
                 p.line_segment([s, e], Stroke::new(1.6_f32, col));
             }
             let v = to(a.right.0);
-            p.text(v + Vec2::new(0.0, -6.0), Align2::CENTER_BOTTOM, format!("{:.0}°", a.deg), FontId::proportional(15.0), Color32::from_rgb(255, 230, 60));
+            p.text(v + Vec2::new(0.0, -6.0), Align2::CENTER_BOTTOM, if a.flat { "≥170° (평탄)".to_string() } else { format!("{:.0}°", a.deg) }, FontId::proportional(15.0), Color32::from_rgb(255, 230, 60));
         }
         p.text(rect.left_top() + Vec2::new(4.0, 4.0), Align2::LEFT_TOP, "R", FontId::proportional(14.0), Color32::WHITE);
         p.text(rect.right_top() + Vec2::new(-4.0, 4.0), Align2::RIGHT_TOP, "L", FontId::proportional(14.0), Color32::WHITE);
         p.text(rect.left_bottom() + Vec2::new(4.0, -4.0), Align2::LEFT_BOTTOM, format!("중심에서 {:+.0} mm (앞 +)", c.t), FontId::proportional(12.0), Color32::from_rgb(200, 210, 225));
+    }
+}
+
+fn cog_angle_text(a: &CallosalAngle) -> String {
+    if a.flat {
+        "뇌량각: 양쪽 뇌실 지붕이 중심선에서 바깥으로 수평이거나 올라감 — 꼭짓점이 없어 숫자로 재지 않음, 170° 이상(넓음)으로 봄. iNPH의 좁은 각(< 90°)과 반대 소견".into()
+    } else {
+        format!("뇌량각 {:.0}° = 180° − 우측 지붕 기울기 {:.0}° − 좌측 {:.0}°", a.deg, a.slopes.0, a.slopes.1)
     }
 }
 
@@ -678,6 +850,22 @@ impl ViewerApp {
         let how;
         if own.is_some() {
             how = "이 관상면 자체 분석";
+            // the slice analysis thresholds single noisy pixels: within 2 mm of its ventricles,
+            // CSF is judged again on HU averaged over ~1.5 mm
+            let (lo, hi) = (self.brain.st.csf_lo as f32, self.brain.st.csf_hi as f32);
+            let sm = cog::box_mean(&hu, w, h, ((0.75 / p).round() as usize).max(1));
+            let vent: Vec<bool> = cls.iter().map(|c| *c == brain::BClass::Vent as u8).collect();
+            let near = crate::quant::distance_mm(&vent, w, h, p, p);
+            for i in 0..w * h {
+                if near[i] <= 2.0 && cls[i] != 0 {
+                    let csf = sm[i] >= lo && sm[i] < hi;
+                    if csf {
+                        cls[i] = brain::BClass::Vent as u8;
+                    } else if cls[i] == brain::BClass::Vent as u8 {
+                        cls[i] = brain::BClass::Brain as u8;
+                    }
+                }
+            }
         } else {
             how = "이 관상면 CSF × 축상 뇌실";
             let v = vol.ok_or("볼륨 없음")?;
@@ -709,8 +897,10 @@ impl ViewerApp {
             let near = crate::quant::distance_mm(&ax_vent, w, h, p, p);
             let rad = v.sz.max(3.0) as f32;
             let (lo, hi) = (self.brain.st.csf_lo as f32, self.brain.st.csf_hi as f32);
+            // thin coronal slices are noisy: CSF is judged on HU averaged over ~1.5 mm
+            let sm = cog::box_mean(&hu, w, h, ((0.75 / p).round() as usize).max(1));
             for i in 0..w * h {
-                let csf = hu[i] >= lo && hu[i] < hi;
+                let csf = sm[i] >= lo && sm[i] < hi;
                 cls[i] = if csf && near[i] <= rad {
                     brain::BClass::Vent as u8
                 } else if csf && ax_in[i] {

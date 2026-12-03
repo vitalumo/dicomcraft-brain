@@ -108,6 +108,90 @@ impl Coronal {
     }
 }
 
+/// Offsets (mm, + = anterior) tried from the automatic coronal plane when the roofs cannot be
+/// traced there. Mostly behind: the posterior commissure lies behind the ventricles' centre of
+/// mass, and in front of it the frontal horns' roofs rise laterally (no callosal angle).
+pub const CA_SEARCH_MM: [f64; 14] = [-3.0, 3.0, -6.0, -9.0, 6.0, -12.0, -15.0, 9.0, -18.0, -21.0, 12.0, -24.0, -27.0, -30.0];
+
+/// The offsets to try: with a calcified pineal the plane is anchored, so only ±9 mm.
+pub fn ca_search(pineal: bool) -> Vec<f64> {
+    CA_SEARCH_MM.iter().copied().filter(|d| !pineal || d.abs() <= 9.0).collect()
+}
+
+/// HU halfway between ventricular CSF (~5–10) and brain (~30–35): the edge of a ventricle
+/// between two axial slices of the reformat.
+const VENT_EDGE_HU: f64 = 20.0;
+
+/// Mean over a (2r+1)² box (edges: the part inside the image).
+pub fn box_mean(v: &[f32], w: usize, h: usize, r: usize) -> Vec<f32> {
+    let mut tmp = vec![0f32; w * h];
+    for y in 0..h {
+        for x in 0..w {
+            let (a, b) = (x.saturating_sub(r), (x + r).min(w - 1));
+            tmp[y * w + x] = v[y * w + a..=y * w + b].iter().sum::<f32>() / (b - a + 1) as f32;
+        }
+    }
+    let mut out = vec![0f32; w * h];
+    for y in 0..h {
+        let (a, b) = (y.saturating_sub(r), (y + r).min(h - 1));
+        for x in 0..w {
+            out[y * w + x] = (a..=b).map(|yy| tmp[yy * w + x]).sum::<f32>() / (b - a + 1) as f32;
+        }
+    }
+    out
+}
+
+/// Morphological closing of a mask with a (2r+1)² box: fills holes and notches up to ~2r
+/// pixels, so a roof traced on noisy CSF pixels follows the ventricle wall.
+fn close_mask(m: &[bool], w: usize, h: usize, r: usize) -> Vec<bool> {
+    let pass = |src: &[bool], any: bool| -> Vec<bool> {
+        let mut t = vec![false; w * h];
+        for y in 0..h {
+            for x in 0..w {
+                let (a, b) = (x.saturating_sub(r), (x + r).min(w - 1));
+                let s = &src[y * w + a..=y * w + b];
+                t[y * w + x] = if any { s.iter().any(|v| *v) } else { s.iter().all(|v| *v) };
+            }
+        }
+        let mut o = vec![false; w * h];
+        for y in 0..h {
+            let (a, b) = (y.saturating_sub(r), (y + r).min(h - 1));
+            for x in 0..w {
+                o[y * w + x] = if any { (a..=b).any(|yy| t[yy * w + x]) } else { (a..=b).all(|yy| t[yy * w + x]) };
+            }
+        }
+        o
+    };
+    pass(&pass(m, true), false)
+}
+
+/// 4-connected components of `mask` (w × h), pixel indices.
+fn components(mask: &[bool], w: usize, h: usize) -> Vec<Vec<usize>> {
+    let mut lab = vec![false; w * h];
+    let mut out = Vec::new();
+    for s in 0..w * h {
+        if !mask[s] || lab[s] {
+            continue;
+        }
+        let mut c = vec![s];
+        lab[s] = true;
+        let mut k = 0;
+        while k < c.len() {
+            let i = c[k];
+            k += 1;
+            let (x, y) = (i % w, i / w);
+            for j in [(x > 0).then(|| i - 1), (x + 1 < w).then(|| i + 1), (y > 0).then(|| i - w), (y + 1 < h).then(|| i + w)].into_iter().flatten() {
+                if mask[j] && !lab[j] {
+                    lab[j] = true;
+                    c.push(j);
+                }
+            }
+        }
+        out.push(c);
+    }
+    out
+}
+
 /// Coronal plane through `c + t·ant` (mm, in-plane axes of CT Brain), half-width `half_mm`.
 pub fn coronal(v: &Vol, c: (f64, f64), ant: (f64, f64), left: (f64, f64), t: f64, half_mm: f64) -> Coronal {
     let px = v.sx.min(v.sy).max(0.3);
@@ -140,9 +224,6 @@ pub fn coronal(v: &Vol, c: (f64, f64), ant: (f64, f64), left: (f64, f64), t: f64
             }
             let (xn, yn) = (xf.round().clamp(0.0, (v.w - 1) as f64) as usize, yf.round().clamp(0.0, (v.h - 1) as f64) as usize);
             let o = row * w + col;
-            if v.have[zn] {
-                out.cls[o] = v.cls[v.idx(xn, yn, zn)];
-            }
             // HU: bilinear in-plane, linear between slices (only filled slices)
             let x0 = xf.floor().clamp(0.0, (v.w - 1) as f64) as usize;
             let y0 = yf.floor().clamp(0.0, (v.h - 1) as f64) as usize;
@@ -159,6 +240,23 @@ pub fn coronal(v: &Vol, c: (f64, f64), ant: (f64, f64), left: (f64, f64), t: f64
                 _ => continue,
             };
             out.hu[o] = val as f32;
+            // classes: the nearest slice, except at a ventricle's edge between two slices, where
+            // the HU interpolated between them decides. Thick slices would otherwise give a
+            // staircase roof, flat over each slice, and no callosal angle.
+            let vent = BClass::Vent as u8;
+            let c_at = |z: usize| if v.have[z] { v.cls[v.idx(xn, yn, z)] } else { 0 };
+            let (c0, c1, cn) = (c_at(z0), c_at(z1), c_at(zn));
+            out.cls[o] = if (c0 == vent || c1 == vent) && c0 != 0 && c1 != 0 && z0 != z1 {
+                if val <= VENT_EDGE_HU {
+                    vent
+                } else if cn == vent {
+                    BClass::Brain as u8
+                } else {
+                    cn
+                }
+            } else {
+                cn
+            };
         }
     }
     out
@@ -286,6 +384,46 @@ pub fn midsagittal(v: &Vol, n0: [f64; 3], d0: f64) -> Option<Plane> {
     Some(Plane { n, d: dot(n) + sft, score: best, start_score: start })
 }
 
+/// AP position (mm from the cavity centre, + = anterior) of a calcified pineal gland: voxels
+/// ≥ 120 HU classed as calcification inside the cavity, within 5 mm of the midline, in the middle
+/// of the cavity's height and from 45 mm behind to 10 mm in front of its centre (choroid plexus
+/// calcifications lie ≥ 10 mm off the midline). The posterior commissure lies just in front of
+/// and below the pineal, so the callosal-angle plane is taken a few mm in front of it.
+pub fn pineal_t(v: &Vol, c: (f64, f64), ant: (f64, f64), left: (f64, f64)) -> Option<f64> {
+    let filled: Vec<usize> = (0..v.d).filter(|z| v.have[*z] && v.cls[z * v.w * v.h..(z + 1) * v.w * v.h].iter().any(|k| *k != 0)).collect();
+    let (z0, z1) = (*filled.first()?, *filled.last()?);
+    let span = (z1 - z0).max(1) as f64;
+    let mut ts = Vec::new();
+    for z in z0..=z1 {
+        let f = (z - z0) as f64 / span;
+        let f = if v.up > 0.0 { f } else { 1.0 - f };
+        if !(0.25..=0.75).contains(&f) || !v.have[z] {
+            continue;
+        }
+        for y in 0..v.h {
+            for x in 0..v.w {
+                let i = v.idx(x, y, z);
+                if v.cls[i] != BClass::Calc as u8 || v.hu[i] < 120 {
+                    continue;
+                }
+                let (dx, dy) = ((x as f64 + 0.5) * v.sx - c.0, (y as f64 + 0.5) * v.sy - c.1);
+                let (u, t) = (dx * left.0 + dy * left.1, dx * ant.0 + dy * ant.1);
+                if u.abs() <= 5.0 && (-45.0..=10.0).contains(&t) {
+                    ts.push(t);
+                }
+            }
+        }
+    }
+    if ts.len() < 2 {
+        return None;
+    }
+    ts.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+    Some(ts[ts.len() / 2])
+}
+
+/// mm in front of the pineal calcification where the posterior commissure is taken to lie.
+pub const PC_FROM_PINEAL_MM: f64 = 5.0;
+
 /// Default plane position: the ventricles' centre of mass along the anterior axis (mm from the
 /// cavity centre).
 pub fn ventricle_centre_t(v: &Vol, c: (f64, f64), ant: (f64, f64)) -> Option<f64> {
@@ -315,55 +453,34 @@ pub struct CallosalAngle {
     pub left: ((f32, f32), (f32, f32)),
     /// roof slope below the horizontal, degrees (right, left)
     pub slopes: (f64, f64),
+    /// both roofs flat or rising towards the side: a wide angle (≥ 170°) with no vertex to
+    /// measure; `deg` is then 180
+    pub flat: bool,
 }
 
 /// Callosal angle on a coronal image (see the module notes).
 pub fn callosal_angle(cor: &Coronal) -> Option<CallosalAngle> {
     let (w, h) = (cor.w, cor.h);
+    let min_px = (30.0 / (cor.px * cor.px)).ceil() as usize;
+    // each side on its own half of the image (a body joined to the third ventricle or to the
+    // other side across a thin septum is cut at the midline); of the pieces on a side, the
+    // lateral ventricle body is the highest one of a reasonable size (temporal horns and the
+    // third ventricle lie lower)
+    // ventricle pixels closed over ~2 mm (noise holes, a ragged wall on thin noisy slices)
     let vent: Vec<bool> = cor.cls.iter().map(|c| *c == BClass::Vent as u8).collect();
-    // 4-connected components
-    let mut lab = vec![0u32; w * h];
-    let mut comps: Vec<Vec<usize>> = vec![Vec::new()];
-    for s in 0..w * h {
-        if !vent[s] || lab[s] != 0 {
-            continue;
-        }
-        let id = comps.len() as u32;
-        let mut c = vec![s];
-        lab[s] = id;
-        let mut k = 0;
-        while k < c.len() {
-            let i = c[k];
-            k += 1;
-            let (x, y) = (i % w, i / w);
-            for j in [(x > 0).then(|| i - 1), (x + 1 < w).then(|| i + 1), (y > 0).then(|| i - w), (y + 1 < h).then(|| i + w)].into_iter().flatten() {
-                if vent[j] && lab[j] == 0 {
-                    lab[j] = id;
-                    c.push(j);
-                }
-            }
-        }
-        comps.push(c);
-    }
-    let min_px = (20.0 / (cor.px * cor.px)).ceil() as usize;
-    let side = |left: bool| -> Option<&Vec<usize>> {
-        comps
-            .iter()
-            .filter(|c| c.len() >= min_px)
-            .filter(|c| {
-                let mu = c.iter().map(|i| cor.u_of((i % w) as f64 + 0.5)).sum::<f64>() / c.len() as f64;
-                (mu > 0.0) == left
+    let vent = close_mask(&vent, w, h, ((1.0 / cor.px).round() as usize).max(1));
+    let side = |left: bool| -> Option<Vec<usize>> {
+        let mask: Vec<bool> = (0..w * h)
+            .map(|i| {
+                let u = cor.u_of((i % w) as f64 + 0.5);
+                vent[i] && (u > 0.0) == left && u.abs() >= cor.px * 0.5
             })
-            .max_by_key(|c| c.len())
+            .collect();
+        let comps: Vec<Vec<usize>> = components(&mask, w, h).into_iter().filter(|c| c.len() >= min_px).collect();
+        let big = comps.iter().map(|c| c.len()).max()?;
+        comps.into_iter().filter(|c| c.len() * 4 >= big).min_by_key(|c| c.iter().map(|i| i / w).min().unwrap_or(h))
     };
-    // a single component spanning the midline (no septum visible): split it at u = 0
-    let (rc, lc): (Vec<usize>, Vec<usize>) = match (side(false), side(true)) {
-        (Some(r), Some(l)) => (r.clone(), l.clone()),
-        _ => {
-            let big = comps.iter().filter(|c| c.len() >= 2 * min_px).max_by_key(|c| c.len())?;
-            big.iter().partition(|i| cor.u_of((*i % w) as f64 + 0.5) < 0.0)
-        }
-    };
+    let (rc, lc) = (side(false)?, side(true)?);
     let fit = |c: &[usize]| -> Option<(f64, f64, f64, f64)> {
         // per column: the highest row (smallest y)
         let mut top: std::collections::BTreeMap<usize, usize> = std::collections::BTreeMap::new();
@@ -374,13 +491,43 @@ pub fn callosal_angle(cor: &Coronal) -> Option<CallosalAngle> {
                 *e = y;
             }
         }
-        // |u| (distance from the midline) and height, mm
+        // |u| (distance from the midline) and height, mm, medial → lateral
         let mut pts: Vec<(f64, f64)> = top.iter().map(|(x, y)| (cor.u_of(*x as f64 + 0.5).abs(), (h - *y) as f64 * cor.px)).collect();
         pts.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
         let (umin, umax) = (pts.first()?.0, pts.last()?.0);
-        let lim = umin + (umax - umin) * 0.5;
-        let sel: Vec<(f64, f64)> = pts.iter().copied().filter(|p| p.0 > umin + cor.px * 0.99 && p.0 <= lim).collect();
-        if sel.len() < 3 {
+        // the bodies lie beside the septum; further out (trigones, temporal horns) the two roofs
+        // do not meet at the midline and give no callosal angle
+        if umin > 8.0 {
+            return None;
+        }
+        // the roof's apex: the ventricle's highest column (the most medial of equals). On the
+        // plane of the callosal angle it lies beside the septum; when it lies further out (frontal
+        // horns pointing up, trigones) there is no callosal angle on this plane
+        let apex = (0..pts.len()).fold(None, |m: Option<usize>, i| match m {
+            Some(j) if pts[j].1 >= pts[i].1 => Some(j),
+            _ => Some(i),
+        })?;
+        if pts[apex].0 > 8.0 {
+            return None;
+        }
+        let lim = umin + (umax - umin) * 0.7;
+        let seg: Vec<(f64, f64)> = pts[apex..].iter().copied().take_while(|p| p.0 <= lim).collect();
+        // the lateral end of each flat step: on a reformat of thick slices (and on any roof
+        // shallower than 45° in pixels) the roof passes through these corners, not the steps
+        let mut sel: Vec<(f64, f64)> = Vec::new();
+        for i in 0..seg.len() {
+            let last = i + 1 == seg.len();
+            if last || (seg[i + 1].1 - seg[i].1).abs() > cor.px * 0.5 {
+                if !last || sel.len() < 2 {
+                    sel.push(seg[i]);
+                }
+            }
+        }
+        // a roof falling in one step: the apex and that step's corner
+        if sel.len() < 2 && seg.len() >= 2 {
+            sel = vec![seg[0], *seg.last()?];
+        }
+        if sel.len() < 2 || sel[sel.len() - 1].0 - sel[0].0 < 3.0 {
             return None;
         }
         let n = sel.len() as f64;
@@ -392,22 +539,53 @@ pub fn callosal_angle(cor: &Coronal) -> Option<CallosalAngle> {
             return None;
         }
         let slope = sxy / sxx;
-        Some((slope, my - slope * mx, sel[0].0, sel[sel.len() - 1].0))
+        Some((slope, my - slope * mx, seg[0].0, sel[sel.len() - 1].0))
     };
-    let (sr, br, r0, r1) = fit(&rc)?;
-    let (sl, bl, l0, l1) = fit(&lc)?;
-    let ar = (-sr).atan().to_degrees();
-    let al = (-sl).atan().to_degrees();
-    let deg = 180.0 - ar - al;
-    // a roof rising towards the side, or an angle no brain shows: not a measurement
-    if !(-10.0..=85.0).contains(&ar) || !(-10.0..=85.0).contains(&al) || !(30.0..=170.0).contains(&deg) {
-        return None;
-    }
-    // lines in image pixels: from the midline (|u| = 0) out to the end of the fitted part
+    // a side whose ventricle reaches the septum but whose roof does not fall towards the side
+    // (flat or rising): the angle is wide — the opposite of the narrow iNPH angle — but has no
+    // vertex to measure; returns the height at the septum and the width, mm
+    let flat = |c: &[usize]| -> Option<(f64, f64)> {
+        let mut top: std::collections::BTreeMap<usize, usize> = std::collections::BTreeMap::new();
+        for i in c {
+            let e = top.entry(i % w).or_insert(i / w);
+            *e = (*e).min(i / w);
+        }
+        let mut pts: Vec<(f64, f64)> = top.iter().map(|(x, y)| (cor.u_of(*x as f64 + 0.5).abs(), (h - *y) as f64 * cor.px)).collect();
+        pts.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+        let (umin, umax) = (pts.first()?.0, pts.last()?.0);
+        if umin > 6.0 || umax - umin < 6.0 {
+            return None;
+        }
+        // medial roof height (median of the first 3 mm) against the highest roof
+        let med: Vec<f64> = pts.iter().filter(|p| p.0 <= umin + 3.0).map(|p| p.1).collect();
+        let hmed = med[med.len() / 2];
+        let hmax = pts.iter().map(|p| p.1).fold(f64::MIN, f64::max);
+        (hmax >= hmed - cor.px).then_some((hmed, umax))
+    };
     let to_px = |u: f64, hmm: f64| -> (f32, f32) { (((u - cor.u0) / cor.px) as f32, (h as f64 - hmm / cor.px) as f32) };
-    let right = (to_px(0.0, br), to_px(-r1.max(r0), br + sr * r1.max(r0)));
-    let left = (to_px(0.0, bl), to_px(l1.max(l0), bl + sl * l1.max(l0)));
-    Some(CallosalAngle { deg, right, left, slopes: (ar, al) })
+    let (fr, fl) = (fit(&rc), fit(&lc));
+    if let (Some((sr, br, r0, r1)), Some((sl, bl, l0, l1))) = (fr, fl) {
+        let ar = (-sr).atan().to_degrees();
+        let al = (-sl).atan().to_degrees();
+        let deg = 180.0 - ar - al;
+        if (-10.0..=85.0).contains(&ar) && (-10.0..=85.0).contains(&al) && (30.0..=170.0).contains(&deg) {
+            // lines in image pixels: from the midline (|u| = 0) out to the end of the fitted part
+            let right = (to_px(0.0, br), to_px(-r1.max(r0), br + sr * r1.max(r0)));
+            let left = (to_px(0.0, bl), to_px(l1.max(l0), bl + sl * l1.max(l0)));
+            return Some(CallosalAngle { deg, right, left, slopes: (ar, al), flat: false });
+        }
+    }
+    // both roofs flat or rising (a nearly flat fitted roof counts as flat)
+    let nearly_flat = |f: Option<(f64, f64, f64, f64)>| f.map(|x| (-x.0).atan().to_degrees() < 10.0).unwrap_or(false);
+    let (qr, ql) = (flat(&rc), flat(&lc));
+    if (qr.is_some() || nearly_flat(fr)) && (ql.is_some() || nearly_flat(fl)) {
+        let (hr, ur) = qr.or_else(|| fr.map(|x| (x.1, x.3)))?;
+        let (hl, ul) = ql.or_else(|| fl.map(|x| (x.1, x.3)))?;
+        let right = (to_px(0.0, hr), to_px(-ur * 0.6, hr));
+        let left = (to_px(0.0, hl), to_px(ul * 0.6, hl));
+        return Some(CallosalAngle { deg: 180.0, right, left, slopes: (0.0, 0.0), flat: true });
+    }
+    None
 }
 
 /// Sulcal-CSF and ventricle share of the cavity per height: (height fraction 0 = lowest measured
@@ -578,10 +756,53 @@ mod tests {
         assert!(p.signed_mm(cx, cy, cz).abs() < 1.0, "offset {}", p.signed_mm(cx, cy, cz));
     }
 
+    /// Axial volume (1 mm pixels, 5 mm slices) with lateral ventricle bodies whose roofs fall
+    /// `slope` degrees below the horizontal from the septum, a third ventricle joined to them
+    /// below and larger temporal horns lower down.
+    fn ventricle_volume(slope: f64) -> Vol {
+        let (sw, sh, d) = (200usize, 200usize, 24usize);
+        let mut v = Vol::new(sw, sh, d, 1.0, 1.0, 5.0, 1.0);
+        let k = slope.to_radians().tan();
+        for z in 0..d {
+            let hm = (z as f64 + 0.5) * 5.0;
+            let mut hu = vec![32.0f32; sw * sh];
+            let mut cls = vec![BClass::Brain as u8; sw * sh];
+            for y in 0..sh {
+                for x in 0..sw {
+                    let a = (x as f64 + 0.5 - 100.0).abs();
+                    let ap = (y as f64 + 0.5 - 100.0).abs();
+                    let body = (2.0..=24.0).contains(&a) && ap <= 15.0 && hm >= 40.0 && hm <= 80.0 - k * a;
+                    let third = a < 3.0 && ap <= 10.0 && (25.0..=45.0).contains(&hm);
+                    let temporal = (28.0..=48.0).contains(&a) && ap <= 12.0 && (10.0..=35.0).contains(&hm);
+                    if body || third || temporal {
+                        hu[y * sw + x] = 7.0;
+                        cls[y * sw + x] = BClass::Vent as u8;
+                    }
+                }
+            }
+            v.put(z, &hu, &cls, sw, sh);
+        }
+        v
+    }
+
+    #[test]
+    fn callosal_angle_on_a_reformat_of_thick_axial_slices() {
+        for (s, want) in [(35.0, 110.0), (55.0, 70.0)] {
+            let v = ventricle_volume(s);
+            let cor = coronal(&v, (100.0, 100.0), (0.0, -1.0), (1.0, 0.0), 0.0, 80.0);
+            let ca = callosal_angle(&cor).unwrap_or_else(|| panic!("slope {s}: not measured"));
+            assert!((ca.deg - want).abs() < 8.0, "slope {s}: {:.1}° (roofs {:.1} / {:.1})", ca.deg, ca.slopes.0, ca.slopes.1);
+        }
+    }
+
     #[test]
     fn implausible_roofs_are_not_measured() {
-        // roofs rising towards the sides (slope −30°): no callosal angle
-        assert!(callosal_angle(&wedges(-30.0)).is_none());
+        // roofs rising towards the sides (slope −30°): no vertex — reported as a wide, flat
+        // angle, never as a number
+        let ca = callosal_angle(&wedges(-30.0)).expect("flat result");
+        assert!(ca.flat && ca.deg >= 170.0);
+        // measured roofs are not flat
+        assert!(!callosal_angle(&wedges(30.0)).unwrap().flat);
     }
 
 }

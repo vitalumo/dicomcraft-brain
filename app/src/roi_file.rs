@@ -15,8 +15,8 @@ use crate::library::ImgKey;
 
 const VERSION: u32 = 1;
 
-#[derive(Serialize, Deserialize)]
-enum SShape {
+#[derive(Serialize, Deserialize, Clone)]
+pub(crate) enum SShape {
     Line([f32; 4]),
     Angle([f32; 6]),
     Rect([f32; 4]),
@@ -29,8 +29,8 @@ enum SShape {
     Mask { x0: i32, y0: i32, w: u32, h: u32, off: [f32; 2], runs: Vec<u32> },
 }
 
-#[derive(Serialize, Deserialize)]
-struct STag {
+#[derive(Serialize, Deserialize, Clone)]
+pub(crate) struct STag {
     role: u8,
     level: Option<u8>,
     side: Option<u8>,
@@ -72,7 +72,7 @@ fn pt(v: &[f32], i: usize) -> Pos2 {
     Pos2::new(v[i], v[i + 1])
 }
 
-fn to_s(shape: &Shape) -> SShape {
+pub(crate) fn to_s(shape: &Shape) -> SShape {
     match shape {
         Shape::Line(a, b) => SShape::Line(p4(*a, *b)),
         Shape::Angle(a, b, c) => SShape::Angle([a.x, a.y, b.x, b.y, c.x, c.y]),
@@ -100,7 +100,7 @@ fn to_s(shape: &Shape) -> SShape {
     }
 }
 
-fn from_s(s: SShape) -> Option<Shape> {
+pub(crate) fn from_s(s: SShape) -> Option<Shape> {
     Some(match s {
         SShape::Line(v) => Shape::Line(pt(&v, 0), pt(&v, 2)),
         SShape::Angle(v) => Shape::Angle(pt(&v, 0), pt(&v, 2), pt(&v, 4)),
@@ -127,7 +127,7 @@ fn from_s(s: SShape) -> Option<Shape> {
     })
 }
 
-fn tag_to_s(t: &RoiTag) -> STag {
+pub(crate) fn tag_to_s(t: &RoiTag) -> STag {
     STag {
         role: ROLES.iter().position(|r| *r == t.role).unwrap_or(0) as u8,
         level: t.level,
@@ -137,7 +137,7 @@ fn tag_to_s(t: &RoiTag) -> STag {
     }
 }
 
-fn tag_from_s(t: &STag) -> RoiTag {
+pub(crate) fn tag_from_s(t: &STag) -> RoiTag {
     RoiTag {
         role: ROLES.get(t.role as usize).copied().unwrap_or_default(),
         level: t.level.filter(|l| (*l as usize) < crate::annot::LEVELS.len()),

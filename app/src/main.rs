@@ -13,6 +13,7 @@ mod volprops;
 mod xray;
 mod library;
 mod multimodal;
+mod nifti;
 mod phantom;
 mod quant;
 mod render;

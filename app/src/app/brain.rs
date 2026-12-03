@@ -48,6 +48,9 @@ pub(super) struct BrainRun {
     pub msp: Option<crate::cog::Plane>,
     /// totals as measured automatically (`totals` holds the manual Evans / midline when set)
     pub auto_totals: Totals,
+    /// this scan's parenchyma median HU, and how far the blood thresholds were raised for it
+    pub pref: Option<f64>,
+    pub hu_shift: f64,
 }
 
 impl BrainRun {
@@ -65,6 +68,9 @@ pub(super) struct BrainState {
     pub lines: bool,
     pub show_bleed: bool,
     pub show_excluded: bool,
+    /// continuous HU view (one-hue blood ramp) instead of the class colours
+    pub hu_view: bool,
+    pub go_done: bool,
     pub alpha: f32,
     pub st: Settings,
     pub hide: std::collections::HashSet<u8>,
@@ -79,8 +85,12 @@ pub(super) struct BrainState {
     /// 0 = volumes / hemorrhage, 1 = findings related to cognition
     pub mode: u8,
     pub cog: super::cogpanel::CogState,
-    /// Evans lines / midline / septum placed by hand (they replace the automatic ones)
-    pub manual: Option<ManualEvans>,
+    /// Evans lines / midline / septum placed by hand, one entry per (series, slice): editing a
+    /// second slice never resets the first, and a run of another series keeps them
+    pub manual: Vec<ManualEvans>,
+    /// series uid → stack index of the hand-placed slice chosen as the series' Evans value
+    /// (else the hand-placed slice with the largest index)
+    pub manual_rep: HashMap<String, usize>,
     /// the markers can be dragged
     pub edit: bool,
 }
@@ -104,6 +114,8 @@ impl Default for BrainState {
             overlay: true,
             lines: true,
             show_bleed: true,
+            hu_view: false,
+            go_done: false,
             show_excluded: false,
             alpha: 0.45,
             st: Settings::default(),
@@ -119,7 +131,8 @@ impl Default for BrainState {
             fit: brain::bpf_fit(),
             mode: 0,
             cog: Default::default(),
-            manual: None,
+            manual: Vec::new(),
+            manual_rep: HashMap::new(),
             edit: false,
         }
     }
@@ -128,6 +141,18 @@ impl Default for BrainState {
 impl BrainState {
     pub fn busy(&self) -> bool {
         self.job.is_some()
+    }
+    pub fn manual_at(&self, uid: &str, stack_index: usize) -> Option<&ManualEvans> {
+        self.manual.iter().find(|m| m.uid == uid && m.stack_index == stack_index)
+    }
+    fn manual_at_mut(&mut self, uid: &str, stack_index: usize) -> Option<&mut ManualEvans> {
+        self.manual.iter_mut().find(|m| m.uid == uid && m.stack_index == stack_index)
+    }
+    /// hand-placed slices of one series, in slice order
+    pub fn manual_of(&self, uid: &str) -> Vec<ManualEvans> {
+        let mut v: Vec<ManualEvans> = self.manual.iter().filter(|m| m.uid == uid).cloned().collect();
+        v.sort_by_key(|m| m.stack_index);
+        v
     }
 }
 
@@ -255,6 +280,20 @@ impl ViewerApp {
             Entry::Loading => return Err("불러오는 중...".into()),
             Entry::Failed(r) => return Err(r),
         };
+        let r = Rc::new(self.brain_slice_img(key, &img, geom, closing)?);
+        let mut c = self.brain.cache.borrow_mut();
+        if c.len() > 16 {
+            c.clear();
+        }
+        c.insert(key.clone(), (sig, r.clone()));
+        Ok(r)
+    }
+
+    /// One slice analysed from a decoded image (no cache), with a drawn skull outline if any.
+    pub(super) fn brain_slice_img(&self, key: &AKey, img: &Image, geom: Option<Geom>, closing: Closing) -> Result<SliceResult, String> {
+        if img.frames.is_empty() {
+            return Err("빈 영상".into());
+        }
         let f = &img.frames[(key.1 as usize).min(img.frames.len() - 1)];
         let Pixels::Mono(px) = &f.pixels else { return Err("컬러 영상은 분석하지 않습니다".into()) };
         let (sx, sy) = match geom {
@@ -264,13 +303,7 @@ impl ViewerApp {
         let (fw, fh) = (f.width as usize, f.height as usize);
         let drawn = self.brain_drawn_skull(key, fw, fh, px);
         let src: &[f32] = drawn.as_deref().unwrap_or(px);
-        let r = Rc::new(brain::analyze_slice(src, fw, fh, sx, sy, Self::brain_orient(geom), &self.brain.st, closing));
-        let mut c = self.brain.cache.borrow_mut();
-        if c.len() > 16 {
-            c.clear();
-        }
-        c.insert(key.clone(), (sig, r.clone()));
-        Ok(r)
+        Ok(brain::analyze_slice(src, fw, fh, sx, sy, Self::brain_orient(geom), &self.brain.st, closing))
     }
 
     /// The slice shown in pane `vi`, analysed the way the series run analysed it.
@@ -404,7 +437,19 @@ impl ViewerApp {
         let Some(run) = &self.brain.run else { return };
         let vi = self.active;
         let idx = self.views[vi].index;
-        let manual = self.brain.manual.clone().filter(|m| m.uid == run.uid);
+        let manual = self.brain.manual_at(&run.uid, idx).cloned();
+        let manual_all: Vec<(usize, f64, f64)> = {
+            let mut v = Vec::new();
+            for m in self.brain.manual_of(&run.uid) {
+                if let Some(s) = run.slices.iter().find(|s| s.stack_index == m.stack_index) {
+                    let e = Self::manual_evans(&m, run.grid.2, run.grid.3, s.axes.map(|a| a.left).unwrap_or((1.0, 0.0)));
+                    v.push((m.stack_index, e.index(), e.shift_mm.unwrap_or(0.0)));
+                }
+            }
+            v
+        };
+        let rep_slice = run.totals.evans.map(|(_, k, _)| run.slices[k].stack_index);
+        let uid = run.uid.clone();
         // the 5 slices with the largest automatic Evans index
         let mut cand: Vec<(f64, usize, f64)> = run.slices.iter().filter_map(|s| s.evans.map(|e| (e.index(), s.stack_index, e.shift_mm.unwrap_or(0.0)))).collect();
         cand.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
@@ -413,30 +458,49 @@ impl ViewerApp {
         let mut goto = None;
         let mut start = false;
         let mut clear = false;
+        let mut remove: Option<usize> = None;
+        let mut pin: Option<usize> = None;
         egui::Frame::none().fill(Color32::from_rgb(24, 28, 36)).rounding(5.0).inner_margin(6.0).show(ui, |ui| {
             ui.label(RichText::new("Evans · 중심선 확인/수정").strong());
             ui.horizontal_wrapped(|ui| {
                 match &manual {
                     Some(m) => {
-                        ui.label(RichText::new(format!("수동 측정 중: {}번 영상", m.stack_index + 1)).color(Color32::from_rgb(255, 230, 60)));
+                        ui.label(RichText::new(format!("수동 측정: {}번 영상", m.stack_index + 1)).color(Color32::from_rgb(255, 230, 60)));
                         ui.checkbox(&mut self.brain.edit, "마커 이동").on_hover_text("영상 위 7개 점(전각 양끝, 두개 안쪽 양끝, 중심선 앞뒤, 투명중격)을 끌어 옮깁니다");
-                        if m.stack_index != idx && ui.small_button("그 영상으로").clicked() {
-                            goto = Some(m.stack_index);
-                        }
-                        if ui.small_button("이 영상으로 다시").on_hover_text("지금 보이는 영상에서 자동 선을 출발점으로 다시 놓습니다").clicked() {
+                        if ui.small_button("이 영상 자동선으로 다시").on_hover_text("이 영상의 마커만 자동 선 위치로 되돌립니다 (다른 영상의 수동 측정은 그대로)").clicked() {
                             start = true;
                         }
-                        if ui.small_button("자동으로 되돌리기").clicked() {
-                            clear = true;
+                        if ui.small_button("이 영상 수동 측정 삭제").clicked() {
+                            remove = Some(m.stack_index);
                         }
                     }
                     None => {
-                        if ui.button("✋ 이 영상에서 직접 조정").on_hover_text("지금 보이는 영상의 자동 측정선을 출발점으로, 마커를 끌어 고칩니다. 고친 값이 Evans index와 중심선 이동을 대신합니다").clicked() {
+                        if ui.button("✋ 이 영상에서 직접 조정").on_hover_text("지금 보이는 영상의 자동 측정선을 출발점으로, 마커를 끌어 고칩니다. 고친 값이 Evans index와 중심선 이동을 대신합니다. 다른 영상에서 고친 값은 그대로 남습니다").clicked() {
                             start = true;
                         }
                     }
                 }
+                if !manual_all.is_empty() && ui.small_button("모두 자동으로 되돌리기").on_hover_text("이 시리즈의 수동 측정을 모두 지웁니다").clicked() {
+                    clear = true;
+                }
             });
+            if !manual_all.is_empty() {
+                ui.label(RichText::new(format!("수동 측정 영상 {}장 — ★ = 시리즈 Evans 값으로 쓰는 영상 (지정하지 않으면 가장 큰 값)", manual_all.len())).small());
+                for (si, ei, sh) in &manual_all {
+                    ui.horizontal(|ui| {
+                        let star = rep_slice == Some(*si);
+                        if ui.selectable_label(*si == idx, RichText::new(format!("{}{}번  Evans {:.3} · 중심선 {:+.1} mm", if star { "★ " } else { "" }, si + 1, ei, sh)).small()).on_hover_text("그 영상으로 이동").clicked() {
+                            goto = Some(*si);
+                        }
+                        if !star && ui.small_button("대표로").on_hover_text("이 영상의 값을 시리즈 Evans index로 씁니다").clicked() {
+                            pin = Some(*si);
+                        }
+                        if ui.small_button("✖").on_hover_text("이 영상의 수동 측정만 지웁니다").clicked() {
+                            remove = Some(*si);
+                        }
+                    });
+                }
+            }
             if !cand.is_empty() {
                 ui.horizontal_wrapped(|ui| {
                     ui.label(RichText::new("자동 Evans 큰 순:").small());
@@ -473,6 +537,11 @@ impl ViewerApp {
         }
         if clear {
             self.brain_manual_clear();
+        } else if let Some(si) = remove {
+            self.brain_manual_remove(&uid, si);
+        } else if let Some(si) = pin {
+            self.brain.manual_rep.insert(uid.clone(), si);
+            self.brain_apply_manual();
         } else if start {
             self.brain_manual_start(vi);
         }
@@ -496,23 +565,39 @@ impl ViewerApp {
                 [(cx - w * 0.12, cy - h * 0.12), (cx + w * 0.12, cy - h * 0.12), (cx - w * 0.35, cy), (cx + w * 0.35, cy), (cx, cy - h * 0.4), (cx, cy + h * 0.4), (cx, cy - h * 0.12)]
             }
         };
-        self.brain.manual = Some(ManualEvans { uid: run.uid.clone(), stack_index: idx, p });
+        let uid = run.uid.clone();
+        match self.brain.manual_at_mut(&uid, idx) {
+            Some(m) => m.p = p,
+            None => self.brain.manual.push(ManualEvans { uid, stack_index: idx, p }),
+        }
         self.brain.edit = true;
         self.brain.lines = true;
         self.brain_apply_manual();
         audit(&format!("CT Brain Evans 수동 측정 시작,{},", idx + 1));
     }
 
+    /// Remove every hand-placed slice of the shown run's series.
     pub(super) fn brain_manual_clear(&mut self) {
-        self.brain.manual = None;
         self.brain.edit = false;
         if let Some(run) = self.brain.run.as_mut() {
+            let uid = run.uid.clone();
+            self.brain.manual.retain(|m| m.uid != uid);
+            self.brain.manual_rep.remove(&uid);
             run.totals = run.auto_totals.clone();
         }
     }
 
+    /// Remove the hand placement of one slice; the others stay.
+    pub(super) fn brain_manual_remove(&mut self, uid: &str, stack_index: usize) {
+        self.brain.manual.retain(|m| !(m.uid == uid && m.stack_index == stack_index));
+        if self.brain.manual_rep.get(uid) == Some(&stack_index) {
+            self.brain.manual_rep.remove(uid);
+        }
+        self.brain_apply_manual();
+    }
+
     /// The Evans structure of the hand-placed markers.
-    fn manual_evans(m: &ManualEvans, sx: f64, sy: f64, left: (f64, f64)) -> Evans {
+    pub(super) fn manual_evans(m: &ManualEvans, sx: f64, sy: f64, left: (f64, f64)) -> Evans {
         let mm = |a: (f32, f32), b: (f32, f32)| (((a.0 - b.0) as f64 * sx).powi(2) + ((a.1 - b.1) as f64 * sy).powi(2)).sqrt();
         let p = &m.p;
         // septum distance from the midline, + towards the patient's left
@@ -534,21 +619,31 @@ impl ViewerApp {
         }
     }
 
-    /// Put the hand-placed measurement into the totals (Evans index and midline shift).
+    /// Put the hand-placed measurements of the run's series into the totals: the Evans index of
+    /// the chosen slice (else the largest hand-placed index) and the largest hand-placed midline
+    /// shift. Without any, the automatic totals.
     pub(super) fn brain_apply_manual(&mut self) {
-        let Some(m) = self.brain.manual.clone() else { return };
-        let Some(run) = self.brain.run.as_mut() else { return };
-        if run.uid != m.uid {
-            return;
-        }
+        let Some(run) = self.brain.run.as_ref() else { return };
+        let ms = self.brain.manual_of(&run.uid);
+        let rep = self.brain.manual_rep.get(&run.uid).copied();
+        let run = self.brain.run.as_mut().unwrap();
         let mut t = run.auto_totals.clone();
-        if let Some(k) = run.slices.iter().position(|s| s.stack_index == m.stack_index) {
-            let left = run.slices[k].axes.map(|a| a.left).unwrap_or((1.0, 0.0));
-            let e = Self::manual_evans(&m, run.grid.2, run.grid.3, left);
-            if e.skull.mm > 1.0 {
-                t.evans = Some((e.index(), k, e));
-                t.shift = e.shift_mm.map(|s| (s, k));
+        let mut evs: Vec<(usize, Evans)> = Vec::new();
+        for m in &ms {
+            if let Some(k) = run.slices.iter().position(|s| s.stack_index == m.stack_index) {
+                let left = run.slices[k].axes.map(|a| a.left).unwrap_or((1.0, 0.0));
+                let e = Self::manual_evans(m, run.grid.2, run.grid.3, left);
+                if e.skull.mm > 1.0 {
+                    evs.push((k, e));
+                }
             }
+        }
+        let chosen = rep.and_then(|si| evs.iter().find(|(k, _)| run.slices[*k].stack_index == si)).or_else(|| evs.iter().max_by(|a, b| a.1.index().partial_cmp(&b.1.index()).unwrap_or(std::cmp::Ordering::Equal)));
+        if let Some((k, e)) = chosen {
+            t.evans = Some((e.index(), *k, *e));
+        }
+        if let Some((k, s)) = evs.iter().filter_map(|(k, e)| e.shift_mm.map(|s| (*k, s))).max_by(|a, b| a.1.abs().partial_cmp(&b.1.abs()).unwrap_or(std::cmp::Ordering::Equal)) {
+            t.shift = Some((s, k));
         }
         run.totals = t;
     }
@@ -674,7 +769,11 @@ impl ViewerApp {
             self.brain.note = "두개골로 둘러싸인 뇌를 찾지 못했습니다. 머리 CT인지, 뼈가 영상에 들어 있는지 확인하세요.".into();
         }
         let grid = job.grid.unwrap_or((0, 0, 1.0, 1.0));
-        let bleeds = if grid.0 > 0 { bleed::find_bleeds(&job.out, grid.0, grid.2, grid.3, job.dz, &self.brain.st) } else { Vec::new() };
+        let pref = brain::parenchyma_ref(&job.out);
+        let (bleeds, hu_shift) = if grid.0 > 0 { bleed::find_bleeds_ref(&job.out, grid.0, grid.2, grid.3, job.dz, &self.brain.st, pref) } else { (Vec::new(), 0.0) };
+        if std::env::var("DV_PREF_LOG").is_ok() {
+            eprintln!("PREF {pref:?} shift {hu_shift} pct {:?}", brain::parenchyma_pct(&job.out, &[0.1, 0.25, 0.5, 0.75, 0.9, 0.97, 0.99, 0.999]));
+        }
         let mut bleed_px: HashMap<usize, Vec<(u32, u16)>> = HashMap::new();
         for (bi, b) in bleeds.iter().enumerate() {
             for (k, idx) in &b.vox {
@@ -686,14 +785,10 @@ impl ViewerApp {
             audit(&format!("CT Brain 출혈 후보 {nb}개,{},", job.title.replace(',', " ")));
         }
         let vol = job.vol.take().map(Rc::new);
-        let keep_manual = self.brain.manual.as_ref().map(|m| m.uid == job.uid).unwrap_or(false);
-        self.brain.run = Some(BrainRun { uid: job.uid, title: job.title, sig: job.sig, slices: job.out, auto_totals: totals.clone(), totals, bleeds, bleed_px, grid, vol, msp });
-        if keep_manual {
-            self.brain_apply_manual();
-        } else {
-            self.brain.manual = None;
-            self.brain.edit = false;
-        }
+        // hand-placed slices are kept per series: a run of another series (or a re-run after
+        // a settings change) must not throw them away
+        self.brain.run = Some(BrainRun { uid: job.uid, title: job.title, sig: job.sig, slices: job.out, auto_totals: totals.clone(), totals, bleeds, bleed_px, grid, vol, msp, pref, hu_shift });
+        self.brain_apply_manual();
         ctx.request_repaint();
     }
 
@@ -766,7 +861,7 @@ impl ViewerApp {
         let kinds: Vec<bleed::Kind> = run_here.map(|run| run.bleeds.iter().map(|b| b.kind).collect()).unwrap_or_default();
         let tsig = {
             let mut hs = std::collections::hash_map::DefaultHasher::new();
-            (r.as_ref() as *const SliceResult as usize, &key, self.brain.alpha.to_bits(), self.brain.hide.iter().collect::<Vec<_>>(), self.brain.show_bleed, self.brain.show_excluded, bpx.len(), run_here.map(|x| x.sig)).hash(&mut hs);
+            (r.as_ref() as *const SliceResult as usize, &key, self.brain.alpha.to_bits(), self.brain.hide.iter().collect::<Vec<_>>(), self.brain.show_bleed, self.brain.show_excluded, bpx.len(), run_here.map(|x| x.sig), self.brain.hu_view).hash(&mut hs);
             hs.finish()
         };
         if self.views[vi].tissue_tex_sig != tsig || self.views[vi].tissue_tex.is_none() {
@@ -783,7 +878,46 @@ impl ViewerApp {
                     }
                 })
                 .collect();
-            if self.brain.show_bleed {
+            // the ramp follows this slice's parenchyma (as the hemorrhage thresholds do)
+            let hu_shift = brain::slice_shift(&r.hist).unwrap_or(0.0).max(run_here.map(|x| x.hu_shift).unwrap_or(0.0));
+            if self.brain.hu_view {
+                // HU of this slice, smoothed 3×3 (a 1 mm slice's noise would speckle the ramp)
+                if let Entry::Ready(img) = self.dec.get(&key.0, false) {
+                    if let Some(f) = img.frames.get((key.1 as usize).min(img.frames.len().saturating_sub(1))) {
+                        if let Pixels::Mono(px) = &f.pixels {
+                            if px.len() == r.w * r.h {
+                                let (w, h) = (r.w, r.h);
+                                let k = |x: usize, y: usize| r.class[y * w + x];
+                                for y in 0..h {
+                                    for x in 0..w {
+                                        let i = y * w + x;
+                                        let c = k(x, y);
+                                        if c == 0 || c == BClass::Other as u8 {
+                                            pixels[i] = Color32::TRANSPARENT;
+                                            continue;
+                                        }
+                                        let (mut s, mut n) = (0.0f32, 0.0f32);
+                                        for yy in y.saturating_sub(1)..=(y + 1).min(h - 1) {
+                                            for xx in x.saturating_sub(1)..=(x + 1).min(w - 1) {
+                                                if k(xx, yy) != 0 {
+                                                    s += px[yy * w + xx];
+                                                    n += 1.0;
+                                                }
+                                            }
+                                        }
+                                        let hu = if c == BClass::Calc as u8 { px[i] } else { s / n.max(1.0) - hu_shift as f32 };
+                                        pixels[i] = match brain::blood_ramp(hu) {
+                                            Some((rr, g, b, al)) => Color32::from_rgba_unmultiplied(rr, g, b, ((al as f32) * (0.4 + 0.6 * self.brain.alpha.clamp(0.0, 1.0))) as u8),
+                                            None => Color32::TRANSPARENT,
+                                        };
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            if self.brain.show_bleed && !self.brain.hu_view {
                 for (p, bi) in &bpx {
                     let Some(k) = kinds.get(*bi as usize) else { continue };
                     if !k.counted() && !self.brain.show_excluded {
@@ -823,7 +957,7 @@ impl ViewerApp {
             }
         };
         // Evans index lines, ideal midline and septum
-        let manual_here = self.brain.manual.as_ref().filter(|m| m.stack_index == idx && run_here.map(|run| run.uid == m.uid).unwrap_or(false)).cloned();
+        let manual_here = run_here.and_then(|run| self.brain.manual_at(&run.uid, idx)).cloned();
         let ev = match (&manual_here, run_here) {
             (Some(m), Some(run)) => {
                 let left = run.slices.iter().find(|s| s.stack_index == idx).and_then(|s| s.axes).map(|a| a.left).unwrap_or((1.0, 0.0));
@@ -915,6 +1049,21 @@ impl ViewerApp {
 {}", if auto { "auto" } else { "manual" }, ptr.0, ptr.1, hov, log));
             }
         }
+        if self.brain.hu_view {
+            let hu_shift = brain::slice_shift(&r.hist).unwrap_or(0.0).max(run_here.map(|x| x.hu_shift).unwrap_or(0.0));
+            self.draw_hu_bar(&painter, rect, hu_shift as f32);
+            // counted hemorrhages: kind and mean HU beside the largest slice's A line
+            if let Some(run) = run_here {
+                for b in run.bleeds.iter().filter(|b| b.kind.counted() && run.slices[b.kmax].stack_index == idx) {
+                    if let Some(a) = &b.a {
+                        let p = to(a.a);
+                        let (rr, g, bb) = b.kind.rgb();
+                        painter.text(p + Vec2::new(1.0, -5.0), Align2::LEFT_BOTTOM, format!("{} · 평균 {:.0} HU", b.kind.name(), b.mean_hu), FontId::proportional(12.0), Color32::BLACK);
+                        painter.text(p + Vec2::new(0.0, -6.0), Align2::LEFT_BOTTOM, format!("{} · 평균 {:.0} HU", b.kind.name(), b.mean_hu), FontId::proportional(12.0), Color32::from_rgb(rr, g, bb));
+                    }
+                }
+            }
+        }
         // A and B of each hemorrhage on its largest slice
         if self.brain.show_bleed {
             if let Some(run) = run_here {
@@ -945,9 +1094,11 @@ impl ViewerApp {
         self.brain.marker0 = marker0;
         if let Some((i, q)) = moved {
             if from_auto {
+                // a new hand-placed slice; those already placed on other slices stay
                 self.brain_manual_start(vi);
             }
-            if let Some(mm) = self.brain.manual.as_mut() {
+            let uid = self.brain.run.as_ref().map(|r| r.uid.clone()).unwrap_or_default();
+            if let Some(mm) = self.brain.manual_at_mut(&uid, idx) {
                 mm.p[i] = q;
             }
             self.brain_apply_manual();
@@ -1338,7 +1489,13 @@ impl ViewerApp {
                     ui.label(RichText::new(format!("{:.1} mL", b.ml)).strong());
                     ui.label(RichText::new(format!("{:.1} mL ({:+.0}%)", b.abc2_ml, b.abc_diff_pct())).small());
                     ui.label(RichText::new(format!("{:.1}×{:.1}×{:.0}", b.a.map(|l| l.mm).unwrap_or(0.0), b.b.map(|l| l.mm).unwrap_or(0.0), b.c_mm)).small());
-                    if ui.small_button("보기").on_hover_text("가장 넓은 영상으로 이동 (A·B 선 표시)").clicked() {
+                    // check hook: jump once to bleed n (1-based) and log its rule
+                    let hook = std::env::var("DV_GO_BLEED").ok().and_then(|s| s.parse::<usize>().ok()) == Some(i + 1) && !self.brain.go_done;
+                    if hook {
+                        self.brain.go_done = true;
+                        eprintln!("BLEED {} {} {:.1} mL mean {:.0} max {:.0} | {}", i + 1, b.kind.name(), b.ml, b.mean_hu, b.max_hu, b.reason);
+                    }
+                    if ui.small_button("보기").on_hover_text("가장 넓은 영상으로 이동 (A·B 선 표시)").clicked() || hook {
                         self.brain_goto_slice(b.kmax);
                     }
                     ui.end_row();
@@ -1412,6 +1569,18 @@ impl ViewerApp {
             });
         }
         ui.label(RichText::new("조영 CT에서는 혈관·조영 증강이 같은 HU라 출혈로 잡힐 수 있습니다. 비조영 CT에서 쓰세요.").small().color(Color32::from_rgb(230, 200, 140)));
+        if let Some(run) = self.brain.run.as_ref() {
+            if let Some(p) = run.pref {
+                ui.label(RichText::new(format!("이 검사 뇌 실질 중앙값 {p:.1} HU (보통 30–36){}", if run.hu_shift >= 1.0 { format!(" → 출혈 기준을 {:.0} HU 올림. 두개저 영상은 그 영상의 실질 기준으로 더 올림(빔 경화)", run.hu_shift) } else { String::new() })).small().weak());
+            }
+        }
+        egui::CollapsingHeader::new(RichText::new("HU 범위 · 감별 참고 (문헌)").small().strong()).id_salt("brain-lit").show(ui, |ui| {
+            for (head, body) in BRAIN_LIT {
+                ui.label(RichText::new(*head).small().strong().color(Color32::from_rgb(255, 170, 150)));
+                ui.label(RichText::new(*body).small());
+                ui.add_space(3.0);
+            }
+        });
     }
 
     fn brain_profile(&mut self, ui: &mut egui::Ui, slices: &[SliceSummary]) {
@@ -1456,6 +1625,77 @@ impl ViewerApp {
         legend_line(ui, &[BClass::Brain, BClass::Dense, BClass::Ext, BClass::Vent]);
     }
 }
+
+impl ViewerApp {
+    /// Colour bar of the continuous HU view, left edge of the pane, with the literature ranges.
+    fn draw_hu_bar(&self, p: &egui::Painter, rect: Rect, shift: f32) {
+        if rect.height() < 260.0 || rect.width() < 300.0 {
+            return;
+        }
+        let (lo, hi) = (0.0f32, 110.0f32);
+        let bar = Rect::from_min_size(Pos2::new(rect.left() + 12.0, rect.center().y - 120.0), Vec2::new(14.0, 240.0));
+        let y_of = |hu: f32| bar.bottom() - (hu - lo) / (hi - lo) * bar.height();
+        p.rect_filled(bar.expand(3.0), 3.0, Color32::from_black_alpha(170));
+        let n = 120;
+        for k in 0..n {
+            let h0 = lo + (hi - lo) * k as f32 / n as f32;
+            let h1 = lo + (hi - lo) * (k + 1) as f32 / n as f32;
+            let c = match brain::blood_ramp((h0 + h1) / 2.0) {
+                Some((r, g, b, a)) => {
+                    // over the bar's black backing, as on brain grey (~35 HU) it reads lighter
+                    let f = a as f32 / 255.0;
+                    let m = |v: u8| (v as f32 * f + 90.0 * (1.0 - f)) as u8;
+                    Color32::from_rgb(m(r), m(g), m(b))
+                }
+                None => Color32::from_gray(25),
+            };
+            p.rect_filled(Rect::from_x_y_ranges(bar.x_range(), y_of(h1)..=y_of(h0)), 0.0, c);
+        }
+        let f = FontId::proportional(11.0);
+        let txt = |y: f32, s: &str, c: Color32| {
+            let pos = Pos2::new(bar.right() + 8.0, y);
+            p.text(pos + Vec2::new(1.0, 1.0), Align2::LEFT_CENTER, s, f.clone(), Color32::BLACK);
+            p.text(pos, Align2::LEFT_CENTER, s, f.clone(), c);
+        };
+        // bracket per range
+        let span = |a: f32, b: f32, label: &str, c: Color32| {
+            let x = bar.right() + 4.0;
+            p.line_segment([Pos2::new(x, y_of(a)), Pos2::new(x, y_of(b))], Stroke::new(2.0_f32, c));
+            txt((y_of(a) + y_of(b)) / 2.0, label, c);
+        };
+        let grey = Color32::from_gray(215);
+        p.text(Pos2::new(bar.left() - 2.0, bar.top() - 8.0), Align2::LEFT_BOTTOM, "HU 연속 보기 (뇌 실질 기준)", FontId::proportional(12.0), Color32::WHITE);
+        // labels in this slice's HU: typical ranges moved by the slice's parenchyma offset
+        let d = shift.round();
+        let lab = |a: f32, b: f32, what: &str| format!("{:.0}–{:.0} {what}", a + d, b + d);
+        span(0.0, 15.0, "0–15 뇌척수액·부종 (보정 안 함)", grey);
+        span(20.0, 30.0, &lab(20.0, 30.0, "백질"), grey);
+        span(30.0, 42.0, &lab(30.0, 42.0, "회백질"), grey);
+        span(42.0, 55.0, &lab(42.0, 55.0, "경계: 빈혈·초급성·얇은 축외"), Color32::from_rgb(255, 150, 120));
+        span(55.0, 90.0, &lab(55.0, 90.0, "급성 혈종 (축내=축외)"), Color32::from_rgb(255, 90, 80));
+        span(100.0, 110.0, ">100 석회·뼈 (회색)", grey);
+        if d >= 1.0 {
+            p.text(Pos2::new(bar.left() - 2.0, bar.bottom() + 8.0), Align2::LEFT_TOP, format!("뇌 실질 +{d:.0} HU 보정
+(장비·kV·빔 경화)"), FontId::proportional(11.0), Color32::from_rgb(230, 200, 140));
+        }
+    }
+}
+
+/// Literature notes shown under the hemorrhage check (what HU can and cannot tell).
+const BRAIN_LIT: &[(&str, &str)] = &[
+    ("혈액의 HU", "응고된 급성 혈종 50–80 HU(대개 60–80). HU는 헤마토크릿에 거의 직선 비례 — 혈색소가 주로 X선을 흡수 (New & Aronow, Radiology 1976;121:635). 초급성(응고 전, 수 시간 이내) 혈액은 40–60 HU로 낮고 소용돌이(swirl) 모양. 혈색소 < 8–10 g/dL 빈혈이면 급성 혈종이 뇌와 같은 음영(등음영)일 수 있음."),
+    ("축내(뇌실질) vs 축외 출혈", "HU로는 구분되지 않음 — 같은 혈액. 구분은 위치·모양: 경막외 = 양볼록, 봉합선을 넘지 않음 / 경막하 = 초승달, 봉합선은 넘고 대뇌낫·천막은 못 넘음 / 지주막하 = 고랑·수조 / 뇌실질 = 실질 안, 주위 부종(저음영). 이 프로그램도 위치 규칙으로 나눔. 얇은 축외 혈종은 두개골과 부분용적으로 섞여 40–55 HU로 낮거나 뼈 쪽은 높게 보임."),
+    ("시간에 따른 변화 (경막하)", "급성(~3일) 고음영 → 아급성(~1–3주) 뇌와 등음영 → 만성(3주~) 저음영. 등음영 시기는 HU만으로 놓치기 쉬움 — 중심선 이동·고랑 소실·회백질 경계 밀림을 봄."),
+    ("고혈압 환자", "고혈압성 뇌출혈의 전형 위치: 조가비핵(가장 흔함)·시상·교뇌·소뇌, 그리고 뇌실 내 파급. 고혈압성 과관류(PRES, 가역성 후두부 뇌병증)는 혈관성 부종 = 두정·후두엽 피질하 백질의 양측 저음영(수 HU 낮음). 비조영 CT 민감도가 낮아 MRI FLAIR가 표준; 이 '급성 출혈 자동 확인'은 PRES를 판정하지 않음 (PRES의 출혈 합병 ~15%는 출혈로 잡힐 수 있음)."),
+    ("투석 환자", "① 빈혈 → 급성 혈액 HU 저하, 등음영 경막하 혈종 위험 ② 경막하 혈종 발생 위험이 일반인보다 높음(헤파린·혈소판 기능 저하) ③ 뇌 위축이 나이보다 큼 ④ 투석 불균형 증후군·저나트륨 교정 등에서 뇌부종 ⑤ 혈관·기저핵 석회(> 100 HU, 출혈 아님). 이 프로그램은 '투석 상태'를 판정하지 않음 — 빈혈이면 출혈 기준(≥ 44 HU)을 낮춰 보고 직접 확인하세요."),
+    ("교모종(glioma) 구분", "비조영 CT로는 신뢰성 있게 구분 불가. 저등급: 경계 흐린 저음영(백질과 비슷하거나 낮음), 석회 가능(희소돌기아교종). 고등급/교모세포종: 불균질, 중심 괴사(저음영), 주변 손가락 모양 혈관성 부종, 종괴 효과, 뇌량을 넘는 나비 모양, 종양 내 출혈. 확인은 조영 CT/MRI. 이 프로그램은 종양 내 출혈만 '출혈'로 잡을 수 있음."),
+    ("뇌실 주위 저음영의 감별", "HU는 모두 비슷(백질보다 수–10 HU 낮음) — 모양·대칭·뇌실 모양으로 구분.
+• 정상압수두증(iNPH): 뇌실 확대(Evans > 0.3), 뇌량각 < 90°, 실비우스열 넓고 고위 원개부 고랑 좁음(DESH); 뇌실 주위 저음영은 얇고 매끈한 대칭 테(특히 전각 끝 'capping').
+• 급성/중증 폐쇄성 수두증: 뇌실막 경유(transependymal) 부종 = 뇌실 둘레 매끈하고 두꺼운 '후광', 측두각 풍선 확장, 전각 둥글어짐, 고랑 소실.
+• 소혈관질환(백질 고신호 / leukoaraiosis): 불규칙·조각난 저음영이 깊은 백질로 퍼짐, 뇌실은 정상 또는 위축에 따른 확대(Fazekas 등급).
+• 교모세포종 R/O: 비대칭, 종괴 효과, 뇌실 벽 침윤·뇌량 침범, 불규칙 경계 — 조영 MRI 필요.
+이 프로그램의 '백질 변화' 항목은 뇌실 주위 0–5 mm와 10–20 mm 띠의 HU 차이만 잼."),
+];
 
 fn legend_line(ui: &mut egui::Ui, cs: &[BClass]) {
     ui.horizontal_wrapped(|ui| {
