@@ -29,6 +29,8 @@ pub(super) enum RibbonTab {
     Brain,
     /// CT angiography of any region
     Cta,
+    /// vertebral compression fractures on CT
+    Fracture,
 }
 
 impl RibbonTab {
@@ -43,6 +45,7 @@ impl RibbonTab {
             RibbonTab::Xray => "Spine X-ray",
             RibbonTab::Brain => "CT Brain",
             RibbonTab::Cta => "CTA",
+            RibbonTab::Fracture => "Fracture",
             RibbonTab::View => "보기",
         }
     }
@@ -50,10 +53,10 @@ impl RibbonTab {
         self as u8
     }
     pub fn from_u8(v: u8) -> RibbonTab {
-        [RibbonTab::Home, RibbonTab::Measure, RibbonTab::Muscle, RibbonTab::Hematoma, RibbonTab::Tissue, RibbonTab::View, RibbonTab::Multi, RibbonTab::Xray, RibbonTab::Brain, RibbonTab::Cta].get(v as usize).copied().unwrap_or(RibbonTab::Home)
+        [RibbonTab::Home, RibbonTab::Measure, RibbonTab::Muscle, RibbonTab::Hematoma, RibbonTab::Tissue, RibbonTab::View, RibbonTab::Multi, RibbonTab::Xray, RibbonTab::Brain, RibbonTab::Cta, RibbonTab::Fracture].get(v as usize).copied().unwrap_or(RibbonTab::Home)
     }
     fn is_analysis(self) -> bool {
-        matches!(self, RibbonTab::Muscle | RibbonTab::Hematoma | RibbonTab::Tissue | RibbonTab::Multi | RibbonTab::Xray | RibbonTab::Brain | RibbonTab::Cta)
+        matches!(self, RibbonTab::Muscle | RibbonTab::Hematoma | RibbonTab::Tissue | RibbonTab::Multi | RibbonTab::Xray | RibbonTab::Brain | RibbonTab::Cta | RibbonTab::Fracture)
     }
 }
 
@@ -66,6 +69,7 @@ pub(super) enum PanelCtx {
     Xray,
     Brain,
     Cta,
+    Fracture,
 }
 
 // ------------------------------------------------------------------------------------------
@@ -227,7 +231,7 @@ impl ViewerApp {
                 self.file_menu(ui, ctx);
             });
             ui.add_space(6.0);
-            let tabs: Vec<RibbonTab> = [RibbonTab::Home, RibbonTab::Measure, RibbonTab::Muscle, RibbonTab::Multi, RibbonTab::Hematoma, RibbonTab::Tissue, RibbonTab::Brain, RibbonTab::Cta, RibbonTab::Xray, RibbonTab::View]
+            let tabs: Vec<RibbonTab> = [RibbonTab::Home, RibbonTab::Measure, RibbonTab::Muscle, RibbonTab::Multi, RibbonTab::Hematoma, RibbonTab::Tissue, RibbonTab::Brain, RibbonTab::Cta, RibbonTab::Fracture, RibbonTab::Xray, RibbonTab::View]
                 .into_iter()
                 .filter(|t| !t.is_analysis() || self.analysis())
                 .collect();
@@ -236,6 +240,7 @@ impl ViewerApp {
                 let r = match t {
                     RibbonTab::Muscle => r.on_hover_text("지방분율(PDFF)·R2*, 척추뼈·근육 ROI, Bone ROI"),
                     RibbonTab::Hematoma => r.on_hover_text("T1·T2로 출혈 시기를 픽셀마다 판정해 색으로 표시"),
+                    RibbonTab::Fracture => r.on_hover_text("CT 척추 압박골절: 척추체 앞·가운데·뒤 높이를 자동으로 재어 Genant 등급으로 표시"),
                     RibbonTab::Cta => r.on_hover_text("CT 혈관조영: 머리·목·몸통·다리 어디든 ROI로 잘라 MIP/3D로 보고, 혈관 단면 지름·협착을 잽니다"),
                     RibbonTab::Brain => r.on_hover_text("머리 CT: 뇌 부피·BPF, 뇌실(Evans index 자동), 수두증·위축을 문헌 기준과 비교"),
                     RibbonTab::Xray => r.on_hover_text("서서 찍은 AP·Lateral X-ray: 골두·척추체 측정, 골반 지표, 3D 모형"),
@@ -286,6 +291,7 @@ impl ViewerApp {
                         RibbonTab::Xray => self.ribbon_xray(ui),
                         RibbonTab::Brain => self.ribbon_brain(ui),
                         RibbonTab::Cta => self.ribbon_cta(ui),
+                        RibbonTab::Fracture => self.ribbon_fracture(ui),
                         RibbonTab::View => self.ribbon_view(ui),
                     }
                 });
@@ -306,6 +312,14 @@ impl ViewerApp {
                 self.hema_overlay = true;
             }
             RibbonTab::Tissue => self.show_tissue = true,
+            RibbonTab::Fracture => {
+                self.panel_ctx = PanelCtx::Fracture;
+                self.fracture.show = true;
+                self.fracture.overlay = true;
+                self.show_tissue = false;
+                self.hema_overlay = false;
+                self.multi_overlay = false;
+            }
             RibbonTab::Cta => {
                 self.panel_ctx = PanelCtx::Cta;
                 self.cta.show = true;
@@ -1042,6 +1056,41 @@ impl ViewerApp {
         });
     }
 
+    fn ribbon_fracture(&mut self, ui: &mut Ui) {
+        let vi = self.active;
+        let ct = self.active_is_ct();
+        group(ui, "척추 압박골절", |ui| {
+            if big_ex(ui, "▤", "척추 분석\n실행", self.fracture.busy(), ct, "지금 창의 축상 CT 시리즈를 3D로 읽어 척추체 높이를 자동으로 잽니다 (슬라이스 ≤ 3 mm 권장)").clicked() {
+                self.fracture_start(vi);
+            }
+            if big(ui, "📋", "결과 패널", self.fracture.show && self.panel_ctx == PanelCtx::Fracture, "곡면 시상면, 척추체별 높이·등급").clicked() {
+                self.fracture.show = !(self.fracture.show && self.panel_ctx == PanelCtx::Fracture);
+                self.panel_ctx = PanelCtx::Fracture;
+            }
+            column(ui, |ui| {
+                ui.checkbox(&mut self.fracture.overlay, "축상 영상에 표시");
+                if !ct {
+                    ui.label(RichText::new("CT 창을 선택").small().weak());
+                }
+            });
+        });
+        if let Some(run) = &self.fracture.run {
+            let ng = run.res.verts.iter().filter(|v| v.grade > 0).count();
+            let worst = run.res.verts.iter().map(|v| v.grade).max().unwrap_or(0);
+            group(ui, "요약", |ui| {
+                column(ui, |ui| {
+                    ui.label(RichText::new(format!("척추체 {}개", run.res.verts.len())).small());
+                    ui.label(RichText::new(if ng == 0 { "20% 이상 감소 없음".to_string() } else { format!("압박 의심 {ng}개 (최고 {worst}등급)") }).small().strong());
+                });
+            });
+        }
+        group(ui, "다른 골절", |ui| {
+            column(ui, |ui| {
+                ui.label(RichText::new("좌우 대칭 비교 · 피질 끊김\n· 템플릿 정합: 다음 단계").small().weak());
+            });
+        });
+    }
+
     fn ribbon_cta(&mut self, ui: &mut Ui) {
         let vi = self.active;
         let ct = self.active_is_ct();
@@ -1122,6 +1171,12 @@ impl ViewerApp {
             if big(ui, "📋", "결과 패널", self.brain.show && self.panel_ctx == PanelCtx::Brain, "수치, 문헌 기준 그래프, 판정 규칙").clicked() {
                 self.brain.show = !(self.brain.show && self.panel_ctx == PanelCtx::Brain);
                 self.panel_ctx = PanelCtx::Brain;
+            }
+            let on = self.tool == Tool::Annot(AnnTool::Freehand) && self.draw_role == Role::Skull;
+            if big_ex(ui, "✏", "두개 경계
+그리기", on, ct, "두개골 고리가 열려(두개저·수술 부위) 측정이 안 되는 영상에서, 두개골 안쪽을 따라 자유 ROI로 그립니다. 그린 선을 두개골로 보고 그 안을 두개강으로 다시 분석합니다 (지우면 원래대로).").clicked() {
+                self.draw_role = Role::Skull;
+                self.set_tool(Tool::Annot(AnnTool::Freehand));
             }
             if !ct {
                 column(ui, |ui| {

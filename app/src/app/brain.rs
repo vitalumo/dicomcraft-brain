@@ -58,6 +58,8 @@ impl BrainRun {
 }
 
 pub(super) struct BrainState {
+    /// screen position of the first Evans marker last drawn (test hook)
+    pub marker0: Option<Pos2>,
     pub show: bool,
     pub overlay: bool,
     pub lines: bool,
@@ -97,6 +99,7 @@ pub(super) const MARKER_NAMES: [&str; 7] = ["전각 오른쪽 끝", "전각 왼�
 impl Default for BrainState {
     fn default() -> Self {
         BrainState {
+            marker0: None,
             show: true,
             overlay: true,
             lines: true,
@@ -155,10 +158,90 @@ impl ViewerApp {
     }
 
     /// The analysis of one image (cached), or a message.
+    /// Settings plus every inner-skull outline drawn on the series of pane `vi`: a new outline
+    /// starts the analysis again.
+    fn brain_run_sig(&self, vi: usize) -> u64 {
+        let mut hs = std::collections::hash_map::DefaultHasher::new();
+        settings_sig(&self.brain.st).hash(&mut hs);
+        for k in &self.views[vi].stack {
+            for a in self.annots.list(k).iter().filter(|a| a.tag.role == Role::Skull) {
+                a.id.hash(&mut hs);
+                format!("{:?}", a.shape).hash(&mut hs);
+            }
+        }
+        hs.finish()
+    }
+
+    /// Outline drawn with the "두개 안쪽 경계" role on this image: the slice's HU with the outline
+    /// burnt in as bone (2 pixels wide) and everything outside it set to air, so the ordinary
+    /// analysis takes the inside as the intracranial cavity.
+    fn brain_drawn_skull(&self, key: &AKey, w: usize, h: usize, px: &[f32]) -> Option<Vec<f32>> {
+        let poly: Vec<Pos2> = self.annots.list(key).iter().rev().find_map(|a| {
+            if a.tag.role != Role::Skull {
+                return None;
+            }
+            match &a.shape {
+                Shape::Poly(p) if p.len() >= 3 => Some(p.clone()),
+                Shape::Ellipse(p, q) => {
+                    let (c, rx, ry) = (Pos2::new((p.x + q.x) / 2.0, (p.y + q.y) / 2.0), (q.x - p.x).abs() / 2.0, (q.y - p.y).abs() / 2.0);
+                    Some((0..72).map(|k| {
+                        let t = k as f32 / 72.0 * std::f32::consts::TAU;
+                        Pos2::new(c.x + rx * t.cos(), c.y + ry * t.sin())
+                    }).collect())
+                }
+                _ => None,
+            }
+        })?;
+        let inside = |x: f32, y: f32| -> bool {
+            let mut c = false;
+            let n = poly.len();
+            let mut j = n - 1;
+            for i in 0..n {
+                let (a, b) = (poly[i], poly[j]);
+                if (a.y > y) != (b.y > y) && x < (b.x - a.x) * (y - a.y) / (b.y - a.y) + a.x {
+                    c = !c;
+                }
+                j = i;
+            }
+            c
+        };
+        let mut out = vec![-1000.0f32; w * h];
+        for y in 0..h {
+            for x in 0..w {
+                if inside(x as f32 + 0.5, y as f32 + 0.5) {
+                    out[y * w + x] = px[y * w + x];
+                }
+            }
+        }
+        // the outline itself as bone
+        let n = poly.len();
+        for i in 0..n {
+            let (a, b) = (poly[i], poly[(i + 1) % n]);
+            let steps = (a.distance(b) * 2.0).ceil().max(1.0) as usize;
+            for k in 0..=steps {
+                let p = a + (b - a) * (k as f32 / steps as f32);
+                for dy in -1..=1 {
+                    for dx in -1..=1 {
+                        let (x, y) = (p.x.floor() as i64 + dx, p.y.floor() as i64 + dy);
+                        if x >= 0 && y >= 0 && (x as usize) < w && (y as usize) < h {
+                            out[y as usize * w + x as usize] = 1000.0;
+                        }
+                    }
+                }
+            }
+        }
+        Some(out)
+    }
+
     pub(super) fn brain_slice(&self, key: &AKey, geom: Option<Geom>, closing: Closing) -> Result<Rc<SliceResult>, String> {
         let sig = {
             let mut hs = std::collections::hash_map::DefaultHasher::new();
             (settings_sig(&self.brain.st), closing.close_mm.to_bits(), closing.expect.map(|e| [e.0.to_bits(), e.1.to_bits(), e.2.to_bits()])).hash(&mut hs);
+            // a drawn inner-skull outline changes the result
+            for a in self.annots.list(key).iter().filter(|a| a.tag.role == Role::Skull) {
+                a.id.hash(&mut hs);
+                format!("{:?}", a.shape).hash(&mut hs);
+            }
             hs.finish()
         };
         if let Some((s, r)) = self.brain.cache.borrow().get(key) {
@@ -178,7 +261,10 @@ impl ViewerApp {
             Some(g) => (g.col_sp, g.row_sp),
             None => img.pixel_spacing.map(|(r, c)| (c, r)).unwrap_or((1.0, 1.0)),
         };
-        let r = Rc::new(brain::analyze_slice(px, f.width as usize, f.height as usize, sx, sy, Self::brain_orient(geom), &self.brain.st, closing));
+        let (fw, fh) = (f.width as usize, f.height as usize);
+        let drawn = self.brain_drawn_skull(key, fw, fh, px);
+        let src: &[f32] = drawn.as_deref().unwrap_or(px);
+        let r = Rc::new(brain::analyze_slice(src, fw, fh, sx, sy, Self::brain_orient(geom), &self.brain.st, closing));
         let mut c = self.brain.cache.borrow_mut();
         if c.len() > 16 {
             c.clear();
@@ -246,7 +332,7 @@ impl ViewerApp {
             self.brain.note = "분석할 영상이 없습니다.".into();
             return;
         }
-        let sig = settings_sig(&self.brain.st);
+        let sig = self.brain_run_sig(vi);
         self.brain.note.clear();
         audit(&format!("CT Brain 분석 시작,{},", v.title.replace(',', " ")));
         self.brain.job = Some(BrainJob { vi, uid, title: v.title.clone(), sig, order, dz, next: 0, waited: 0, out: Vec::new(), grid: None, pass2: Vec::new(), in_pass2: false, vol: None, up });
@@ -621,7 +707,7 @@ impl ViewerApp {
             return;
         }
         let uid = self.views[vi].series_uid.clone();
-        let sig = settings_sig(&self.brain.st);
+        let sig = self.brain_run_sig(vi);
         let stale = match &self.brain.run {
             Some(r) => Some(&r.uid) != uid.as_ref() || r.sig != sig,
             None => self.brain.note.is_empty(),
@@ -775,36 +861,58 @@ impl ViewerApp {
                 shadow_text(&painter, to(e.horns.b) + Vec2::new(8.0, -6.0), Align2::LEFT_BOTTOM, &txt, 13.0, hc);
             }
         }
-        // draggable markers of the hand-placed measurement (applied at the end of this function)
+        // draggable markers (applied at the end of this function). The automatic lines can be
+        // dragged too: the first drag turns them into a hand-placed measurement of this slice.
         let mut moved: Option<(usize, (f32, f32))> = None;
-        if let (Some(m), true) = (&manual_here, self.brain.lines) {
-            for (i, q) in m.p.iter().enumerate() {
+        let mut from_auto = false;
+        let mut marker0: Option<Pos2> = None;
+        let markers: Option<([(f32, f32); 7], bool, bool)> = match (&manual_here, ev) {
+            (Some(m), _) => Some((m.p, self.brain.edit, false)),
+            (None, Some(e)) if run_here.is_some() => {
+                let sep = e.septum.unwrap_or(((e.horns.a.0 + e.horns.b.0) / 2.0, (e.horns.a.1 + e.horns.b.1) / 2.0));
+                Some(([e.horns.a, e.horns.b, e.skull.a, e.skull.b, e.midline.a, e.midline.b, sep], true, true))
+            }
+            _ => None,
+        };
+        if let (Some((pts, editable, auto)), true) = (markers, self.brain.lines) {
+            let mut log = String::new();
+            for (i, q) in pts.iter().enumerate() {
                 let sp = to(*q);
                 let col = match i {
                     0 | 1 => Color32::from_rgb(255, 230, 60),
                     2 | 3 => Color32::from_rgb(120, 255, 140),
                     _ => Color32::from_rgb(90, 220, 255),
                 };
-                if self.brain.edit {
-                    let resp = ui.interact(Rect::from_center_size(sp, Vec2::splat(18.0)), egui::Id::new(("evans-marker", i)), Sense::drag());
+                if editable {
+                    let resp = ui.interact(Rect::from_center_size(sp, Vec2::splat(20.0)), ui.id().with(("evans-marker", vi, i)), Sense::drag());
                     let hot = resp.hovered() || resp.dragged();
                     if hot {
-                        ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
+                        ui.ctx().set_cursor_icon(if resp.dragged() { egui::CursorIcon::Grabbing } else { egui::CursorIcon::Grab });
                     }
                     if resp.dragged() {
                         if let Some(pos) = resp.interact_pointer_pos() {
                             if let Some(ip) = self.screen_to_image(vi, disp, pos, r.w as u32, r.h as u32) {
                                 moved = Some((i, (ip.x, ip.y)));
+                                from_auto = auto;
                             }
                         }
                     }
-                    let resp = resp.on_hover_text(MARKER_NAMES[i]);
-                    let _ = resp;
-                    painter.circle_filled(sp, if hot { 7.0 } else { 5.5 }, Color32::BLACK);
-                    painter.circle_stroke(sp, if hot { 7.0 } else { 5.5 }, Stroke::new(2.0_f32, col));
+                    let _ = resp.on_hover_text(if auto { format!("{} — 끌어서 고치면 수동 측정이 됩니다", MARKER_NAMES[i]) } else { MARKER_NAMES[i].to_string() });
+                    let rad = if hot { 7.0 } else if auto { 4.5 } else { 5.5 };
+                    painter.circle_filled(sp, rad, Color32::BLACK);
+                    painter.circle_stroke(sp, rad, Stroke::new(2.0_f32, col));
                 } else {
                     painter.circle_filled(sp, 3.0, col);
                 }
+                log += &format!("{i} {:.1} {:.1} {:.2} {:.2} {}
+", sp.x, sp.y, q.0, q.1, if moved.map(|m| m.0) == Some(i) { "DRAG" } else { "" });
+            }
+            marker0 = Some(to(pts[0]));
+            if let Ok(path) = std::env::var("DV_MARKER_LOG") {
+                let ptr = ui.input(|i| (i.pointer.hover_pos(), i.pointer.primary_down()));
+                let hov = ui.ctx().dragged_id().map(|d| format!("{d:?}")).unwrap_or_default();
+                let _ = std::fs::write(path, format!("{} ptr {:?} down {} dragged_id {}
+{}", if auto { "auto" } else { "manual" }, ptr.0, ptr.1, hov, log));
             }
         }
         // A and B of each hemorrhage on its largest slice
@@ -830,11 +938,15 @@ impl ViewerApp {
             }
         }
         if !r.closed {
-            shadow_text(&painter, rect.left_top() + Vec2::new(10.0, 40.0), Align2::LEFT_TOP, &format!("CT Brain: {}", r.note.unwrap_or("측정 안 함")), 13.0, WARN);
+            shadow_text(&painter, rect.left_top() + Vec2::new(10.0, 40.0), Align2::LEFT_TOP, &format!("CT Brain: {} — 리본 [✏ 두개 경계 그리기]로 두개골 안쪽을 따라 그리면 측정합니다", r.note.unwrap_or("측정 안 함")), 13.0, WARN);
         } else if r.closing.expect.is_some() {
             shadow_text(&painter, rect.left_top() + Vec2::new(10.0, 40.0), Align2::LEFT_TOP, &format!("CT Brain: 열린 두개골 고리를 {:.0} mm 닫아 측정 (옆 영상 기준)", r.closing.close_mm), 12.0, Color32::from_rgb(180, 210, 255));
         }
+        self.brain.marker0 = marker0;
         if let Some((i, q)) = moved {
+            if from_auto {
+                self.brain_manual_start(vi);
+            }
             if let Some(mm) = self.brain.manual.as_mut() {
                 mm.p[i] = q;
             }
@@ -1531,5 +1643,45 @@ const REFS: &str = "• Evans WA. An encephalographic ratio for estimating ventr
 impl ViewerApp {
     pub(super) fn brain_clear_cache(&self) {
         self.brain.cache.borrow_mut().clear();
+    }
+}
+
+#[cfg(test)]
+mod marker_tests {
+    use eframe::egui::{self, Event, PointerButton, Pos2, RawInput, Rect, Sense, Vec2};
+
+    /// The pane registers a click-and-drag area over the whole image first; a marker registered
+    /// later on top of it must receive the drag (egui hit test: top-most drag widget wins).
+    #[test]
+    fn marker_on_top_of_the_pane_gets_the_drag() {
+        let ctx = egui::Context::default();
+        let screen = Rect::from_min_size(Pos2::ZERO, Vec2::new(800.0, 600.0));
+        let marker_at = Pos2::new(300.0, 300.0);
+        let mut pane_dragged = false;
+        let mut marker_moves = 0;
+        let frame = |events: Vec<Event>, pane_dragged: &mut bool, marker_moves: &mut i32| {
+            let input = RawInput { screen_rect: Some(screen), events, ..Default::default() };
+            let _ = ctx.run(input, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    let pane = ui.interact(screen, egui::Id::new("pane"), Sense::click_and_drag());
+                    if pane.dragged() {
+                        *pane_dragged = true;
+                    }
+                    let m = ui.interact(Rect::from_center_size(marker_at, Vec2::splat(20.0)), ui.id().with(("evans-marker", 0usize, 0usize)), Sense::drag());
+                    if m.dragged() && m.interact_pointer_pos().is_some() {
+                        *marker_moves += 1;
+                    }
+                });
+            });
+        };
+        frame(vec![], &mut pane_dragged, &mut marker_moves);
+        frame(vec![Event::PointerMoved(marker_at)], &mut pane_dragged, &mut marker_moves);
+        frame(vec![Event::PointerButton { pos: marker_at, button: PointerButton::Primary, pressed: true, modifiers: Default::default() }], &mut pane_dragged, &mut marker_moves);
+        for k in 1..8 {
+            frame(vec![Event::PointerMoved(marker_at + Vec2::new(-3.0 * k as f32, -2.0 * k as f32))], &mut pane_dragged, &mut marker_moves);
+        }
+        frame(vec![Event::PointerButton { pos: marker_at + Vec2::new(-21.0, -14.0), button: PointerButton::Primary, pressed: false, modifiers: Default::default() }], &mut pane_dragged, &mut marker_moves);
+        assert!(marker_moves > 0, "the marker never got the drag");
+        assert!(!pane_dragged, "the pane got the drag too");
     }
 }

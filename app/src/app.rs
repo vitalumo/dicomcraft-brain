@@ -21,6 +21,7 @@ use crate::hematoma;
 mod brain;
 mod cogpanel;
 mod cta;
+mod fracture;
 mod hema;
 mod fatgrade;
 mod legend;
@@ -415,6 +416,10 @@ pub struct ViewerApp {
     brain: brain::BrainState,
     /// CT angiography: lumen cross-sections, ROI for the 3-D view
     cta: cta::CtaState,
+    test_drag_step: u32,
+    test_drag_start: Option<Pos2>,
+    /// vertebral compression fractures on CT
+    fracture: fracture::FractureState,
     pub test_brain: bool,
     test_brain_manual: bool,
     /// GPU volume rendering of a CT series (fills the image area)
@@ -573,6 +578,9 @@ impl ViewerApp {
             test_xr: false,
             brain: brain::BrainState::default(),
             cta: cta::CtaState::default(),
+            test_drag_step: 0,
+            test_drag_start: None,
+            fracture: fracture::FractureState::default(),
             test_brain: false,
             test_brain_manual: false,
             volren: volren::VolRen::default(),
@@ -594,6 +602,7 @@ impl ViewerApp {
                     RibbonTab::Multi => app.panel_ctx = PanelCtx::Multi,
                     RibbonTab::Brain => app.panel_ctx = PanelCtx::Brain,
                     RibbonTab::Cta => app.panel_ctx = PanelCtx::Cta,
+                    RibbonTab::Fracture => app.panel_ctx = PanelCtx::Fracture,
                     RibbonTab::Xray => {
                         app.panel_ctx = PanelCtx::Xray;
                         app.xr.show = true;
@@ -1573,6 +1582,9 @@ impl ViewerApp {
         }
         if self.cta_overlay_on(vi) {
             self.draw_cta_overlay(ui, vi, rect);
+        }
+        if self.fracture_overlay_on(vi) {
+            self.draw_fracture_overlay(ui, vi, rect);
         }
         if tissue_on {
             self.draw_tissue_overlay(ui, vi, rect);
@@ -4460,6 +4472,30 @@ fn fmt_time(t: &str) -> String {
 }
 
 impl eframe::App for ViewerApp {
+    /// Test hook (DV_TEST_DRAG=1): once the first Evans marker is on screen, press on it, move
+    /// 60 points left over several frames and release, through egui's own input.
+    fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
+        if std::env::var("DV_TEST_DRAG").is_err() {
+            return;
+        }
+        let Some(p0) = self.brain.marker0 else { return };
+        let step = self.test_drag_step;
+        let start = *self.test_drag_start.get_or_insert(p0);
+        let pos = start + egui::Vec2::new(-4.0 * step.saturating_sub(2).min(15) as f32, 0.0);
+        let ev = match step {
+            0 => Some(egui::Event::PointerMoved(start)),
+            1 => Some(egui::Event::PointerButton { pos: start, button: egui::PointerButton::Primary, pressed: true, modifiers: Default::default() }),
+            2..=17 => Some(egui::Event::PointerMoved(pos)),
+            18 => Some(egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed: false, modifiers: Default::default() }),
+            _ => None,
+        };
+        if let Some(e) = ev {
+            raw.events.push(e);
+            self.test_drag_step += 1;
+            ctx.request_repaint();
+        }
+    }
+
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
         if self.screenshot.is_none() {
             eframe::set_value(storage, "recent", &self.recent);
@@ -4482,7 +4518,7 @@ impl eframe::App for ViewerApp {
         if let Some(path) = self.screenshot.clone() {
             ctx.request_repaint();
             // wait for folders given on the command line to be read and shown
-            let busy = self.lib.scanning > 0 || !self.pick.is_empty() || self.test_roi || self.test_bone || self.test_hema || self.test_auto || self.test_multi > 0 || self.auto_job.is_some() || self.test_3d || self.vol3d.busy() || self.test_xr || self.xr.pick_pending || self.test_vr || self.volren.busy() || self.test_brain || self.brain.busy() || self.test_brain_manual;
+            let busy = self.lib.scanning > 0 || !self.pick.is_empty() || self.test_roi || self.test_bone || self.test_hema || self.test_auto || self.test_multi > 0 || self.auto_job.is_some() || self.test_3d || self.vol3d.busy() || self.test_xr || self.xr.pick_pending || self.test_vr || self.volren.busy() || self.test_brain || self.brain.busy() || self.test_brain_manual || self.fracture.busy();
             if busy {
                 self.shot_ready_at = self.frame_count + 90;
             }
@@ -4591,6 +4627,7 @@ impl eframe::App for ViewerApp {
         self.volren_step(ctx);
         self.brain_keep_fresh();
         self.brain_step(ctx);
+        self.fracture_step(ctx);
         if self.test_brain_manual && self.brain.run.is_some() && !self.brain.busy() {
             self.test_brain_manual = false;
             self.brain_goto_evans();
@@ -4777,6 +4814,13 @@ impl eframe::App for ViewerApp {
                 });
             });
         }
+        if side && self.fracture.show && self.analysis() && self.panel_ctx == PanelCtx::Fracture {
+            egui::SidePanel::right("fracture").resizable(true).default_width(440.0).min_width(320.0).show(ctx, |ui| {
+                egui::ScrollArea::vertical().id_salt("fracture_scroll").auto_shrink([false, false]).show(ui, |ui| {
+                    self.fracture_panel(ui);
+                });
+            });
+        }
         if side && self.cta.show && self.analysis() && self.panel_ctx == PanelCtx::Cta {
             egui::SidePanel::right("cta").resizable(true).default_width(420.0).min_width(320.0).show(ctx, |ui| {
                 egui::ScrollArea::vertical().id_salt("cta_scroll").auto_shrink([false, false]).show(ui, |ui| {
@@ -4887,7 +4931,7 @@ impl eframe::App for ViewerApp {
         }
         // a background job started by a button this frame (3-D surface, whole-series auto-ROI)
         // must get its next frame even if the mouse does not move
-        if self.auto_job.is_some() || self.vol3d.busy() || self.brain.busy() {
+        if self.auto_job.is_some() || self.vol3d.busy() || self.brain.busy() || self.fracture.busy() {
             ctx.request_repaint();
         }
     }

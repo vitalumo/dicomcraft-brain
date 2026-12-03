@@ -473,3 +473,29 @@ check, also on the built-in phantom. Rules in `src/vessel.rs` (4 tests), UI in `
   right); with no room, a compact form above the lower-left W/L text.
 * Checks: `--test-brain` with `DV_TEST_BRAIN_COG=1` (cognition view) or `DV_TEST_BRAIN_MANUAL=1`
   (hand-placement on the Evans slice).
+
+## Fracture tab: vertebral compression fractures; Evans markers; drawn skull (round 21)
+
+* `src/spine.rs` (`analyze`): axial CT → volume (`SVol`, ≤ 320 px in-plane) → per slice the
+  largest bone (≥ 180 HU) component within 35 mm of the body midline behind the centre; its
+  front 40% is taken as the vertebral body. The centre line is smoothed (median + mean, ± 15 mm
+  front–back, ± 5 mm left–right) so a collapsed body does not pull the line forward.
+* Curved sagittal reformat along the line (6 mm slab). Discs are profile minima ≥ 25 HU below
+  their neighbours, ≥ 15 mm apart; a body lies between two discs (15–60 mm). Front/back walls
+  from the HU profile; heights Ha/Hm/Hp at 15/50/85% between them, edge = halfway between body
+  and disc HU.
+* Deformity = max(1 − min/max of the three heights, 1 − max / median max height of up to two
+  neighbours each side). Grade 0 < 20%, 1: 20–25%, 2: 25–40%, 3: ≥ 40% — Genant 1993 height
+  criteria as quoted in reviews (original not checked); the area criterion is left out. Kind:
+  wedge / biconcave / crush / posterior.
+* Levels are not counted automatically: the user names the top body (C1…S1) and the rest follow.
+* `src/app/fracture.rs`: job reads ≤ 25 ms per frame; panel with the reformat (click a body to go
+  to its middle axial slice), table, copy; axial overlay marks the centre-line point and level.
+* Evans markers: after analysis the automatic horn/skull/midline points of the shown slice are
+  draggable; the first drag copies them into a hand-placed measurement. Test hook
+  `DV_TEST_DRAG=1` drags marker 0 through egui's input (`raw_input_hook`); `DV_MARKER_LOG`
+  writes the marker positions.
+* Open skull ring: role `Skull` ("두개 안쪽 경계", ribbon ✏ 두개 경계 그리기, free-hand or
+  ellipse). For a slice with such an outline the analysis uses its HU with the outline burnt in
+  as bone and outside set to air; outlines are part of the run signature, so drawing or deleting
+  one re-runs the analysis.

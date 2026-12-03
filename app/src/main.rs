@@ -17,6 +17,7 @@ mod phantom;
 mod quant;
 mod render;
 mod roi_file;
+mod spine;
 
 use std::path::PathBuf;
 
@@ -87,7 +88,7 @@ fn main() {
             "--test-multi-series" => test_multi = 3,
             "--tab" => {
                 // ribbon tab to open: home, measure, muscle, hema, view
-                start_tab = args.get(i + 1).and_then(|t| ["home", "measure", "muscle", "hema", "tissue", "view", "multi", "xray", "brain", "cta"].iter().position(|x| x == t)).map(|p| p as u8);
+                start_tab = args.get(i + 1).and_then(|t| ["home", "measure", "muscle", "hema", "tissue", "view", "multi", "xray", "brain", "cta", "fracture"].iter().position(|x| x == t)).map(|p| p as u8);
                 i += 1;
             }
             "--r2-mask" => r2_mask = true,
