@@ -50,6 +50,8 @@ uniform vec4 u_light;   // ambient, diffuse, specular, power
 uniform int u_shade;
 uniform int u_mip;
 uniform int u_bg;
+uniform int u_mipgrey;  // 1 = grey MIP with a window (CTA)
+uniform vec2 u_win;     // window low / high, in texture values
 in vec2 v_ndc;
 out vec4 o_col;
 
@@ -120,7 +122,10 @@ void main() {
         }
         t += u_step;
     }
-    if (u_mip == 1) {
+    if (u_mip == 1 && u_mipgrey == 1) {
+        float g = clamp((vmax - u_win.x) / max(u_win.y - u_win.x, 1e-6), 0.0, 1.0);
+        o_col = vec4(mix(bg * 0.25, vec3(1.0), g), 1.0);
+    } else if (u_mip == 1) {
         vec4 c = texture(u_tf, vec2(vmax, 0.5));
         o_col = vec4(mix(bg * 0.25, c.rgb, c.a), 1.0);
     } else {
@@ -145,6 +150,8 @@ struct Params {
     shade: bool,
     mip: bool,
     bg: i32,
+    mip_grey: bool,
+    win: [f32; 2],
 }
 
 struct GlRes {
@@ -327,6 +334,8 @@ unsafe fn paint(sh: &mut Shared, gl: &glow::Context, aspect: f32) {
     gl.uniform_1_i32(loc("u_shade").as_ref(), p.shade as i32);
     gl.uniform_1_i32(loc("u_mip").as_ref(), p.mip as i32);
     gl.uniform_1_i32(loc("u_bg").as_ref(), p.bg);
+    gl.uniform_1_i32(loc("u_mipgrey").as_ref(), p.mip_grey as i32);
+    gl.uniform_2_f32(loc("u_win").as_ref(), p.win[0], p.win[1]);
     gl.draw_arrays(glow::TRIANGLES, 0, 3);
     gl.bind_vertex_array(None);
     gl.use_program(None);
@@ -387,7 +396,7 @@ pub(super) struct VolRen {
     pitch: f32,
     zoom: f32,
     pan: [f32; 2],
-    crop: [f32; 6],
+    pub crop: [f32; 6],
     p2t: [f32; 9],
     size: [f32; 3],
     voxel: f32,
@@ -399,6 +408,19 @@ pub(super) struct VolRen {
     half: Vec<u16>,
     fullscreen: bool,
     src: Option<(usize, bool)>,
+    /// CT angiography: hide bone (done while loading), grey MIP with a window
+    pub bone_rm: bool,
+    pub bone_hu: f32,
+    pub bone_grow_mm: f32,
+    pub force_mip: bool,
+    pub mip_grey: bool,
+    /// MIP window centre / width, HU
+    pub mip_wl: (f32, f32),
+    /// stack index of each texture slice (z), and the source image size / spacing / reduction
+    pub order: Vec<usize>,
+    pub src_px: (usize, usize),
+    pub sp: (f64, f64),
+    pub stride: usize,
 }
 
 impl Default for VolRen {
@@ -431,6 +453,16 @@ impl Default for VolRen {
             half: Vec::new(),
             fullscreen: false,
             src: None,
+            bone_rm: false,
+            bone_hu: 700.0,
+            bone_grow_mm: 1.5,
+            force_mip: false,
+            mip_grey: true,
+            mip_wl: (300.0, 800.0),
+            order: Vec::new(),
+            src_px: (0, 0),
+            sp: (1.0, 1.0),
+            stride: 1,
         }
     }
 }
@@ -546,6 +578,10 @@ impl ViewerApp {
         r.pan = [0.0, 0.0];
         r.zoom = 1.0;
         r.lut_sig = None;
+        r.order = order.clone();
+        r.src_px = src;
+        r.sp = sp;
+        r.stride = stride;
         r.src = Some((vi, r.body_only));
         if r.half.is_empty() {
             r.half = (0..4096).map(|i| volprops::half(i as f32 / volprops::HU_SPAN)).collect();
@@ -632,6 +668,15 @@ impl ViewerApp {
                     }
                 }
             }
+            if self.volren.bone_rm {
+                let (sxs, sys) = (self.volren.sp.0 * st as f64, self.volren.sp.1 * st as f64);
+                let bone = crate::vessel::bone_mask_slice(&hu, w, h, sxs, sys, self.volren.bone_hu, 1.0, 40.0, self.volren.bone_grow_mm as f64);
+                for (v, b) in hu.iter_mut().zip(bone) {
+                    if b {
+                        *v = -1024.0;
+                    }
+                }
+            }
             let half = &self.volren.half;
             out.push((job.next, hu.iter().map(|v| half[((*v - volprops::HU_MIN).round().clamp(0.0, 4095.0)) as usize]).collect()));
             job.next += 1;
@@ -694,6 +739,28 @@ impl ViewerApp {
                         restart = true;
                     }
                     ui.checkbox(&mut self.volren.slicer_bg, "밝은 배경 (Slicer 방식)");
+                    ui.separator();
+                    ui.label(RichText::new("CT 혈관조영 (CTA)").strong());
+                    if ui.checkbox(&mut self.volren.bone_rm, "뼈 제거").on_hover_text("피질골(HU ≥ 기준)과 그 안의 골수(1–40 cm² 구멍)를 지웁니다. 뼈에 붙은 혈관은 함께 잘릴 수 있습니다 (다시 읽습니다)").changed() {
+                        restart = true;
+                    }
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new("피질골 ≥").small());
+                        if ui.add(egui::DragValue::new(&mut self.volren.bone_hu).speed(5.0).range(300.0..=2000.0).suffix(" HU")).drag_stopped() && self.volren.bone_rm {
+                            restart = true;
+                        }
+                        ui.label(RichText::new("넓히기").small());
+                        if ui.add(egui::DragValue::new(&mut self.volren.bone_grow_mm).speed(0.1).range(0.0..=5.0).suffix(" mm")).drag_stopped() && self.volren.bone_rm {
+                            restart = true;
+                        }
+                    });
+                    ui.checkbox(&mut self.volren.force_mip, "MIP로 보기 (최대 밝기 투영)");
+                    ui.checkbox(&mut self.volren.mip_grey, "MIP 흑백 + 창");
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new("MIP 창 중심/폭").small());
+                        ui.add(egui::DragValue::new(&mut self.volren.mip_wl.0).speed(5.0).suffix(" HU"));
+                        ui.add(egui::DragValue::new(&mut self.volren.mip_wl.1).speed(5.0).range(10.0..=4000.0).suffix(" HU"));
+                    });
                     ui.checkbox(&mut self.volren.wide, "큰 화면 (옆 패널 숨김)");
                     ui.separator();
                     ui.label(RichText::new("자르기 (안쪽을 보려면)").strong());
@@ -787,8 +854,13 @@ impl ViewerApp {
             cmax: [r.crop[1], r.crop[3], r.crop[5]],
             light: [preset.ambient.max(0.15), preset.diffuse, preset.specular, preset.power.max(1.0)],
             shade: preset.shade,
-            mip: preset.mip,
+            mip: preset.mip || r.force_mip,
             bg: r.slicer_bg as i32,
+            mip_grey: r.mip_grey && (preset.mip || r.force_mip),
+            win: {
+                let (c, w) = r.mip_wl;
+                [(c - w / 2.0 - volprops::HU_MIN) / volprops::HU_SPAN, (c + w / 2.0 - volprops::HU_MIN) / volprops::HU_SPAN]
+            },
         };
         let (uploaded, error) = {
             let mut s = r.shared.lock().unwrap_or_else(|e| e.into_inner());

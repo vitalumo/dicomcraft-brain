@@ -18,6 +18,8 @@ use crate::quant::{self, Colormap, MapKind};
 use crate::render;
 use crate::hematoma;
 
+mod brain;
+mod cta;
 mod hema;
 mod fatgrade;
 mod legend;
@@ -408,6 +410,11 @@ pub struct ViewerApp {
     /// spine X-ray analysis (AP + lateral)
     xr: xr::XrState,
     pub test_xr: bool,
+    /// CT brain volume / ventricles / atrophy
+    brain: brain::BrainState,
+    /// CT angiography: lumen cross-sections, ROI for the 3-D view
+    cta: cta::CtaState,
+    pub test_brain: bool,
     /// GPU volume rendering of a CT series (fills the image area)
     volren: volren::VolRen,
     pub test_vr: bool,
@@ -562,6 +569,9 @@ impl ViewerApp {
             vol3d: vol3d::Vol3d::default(),
             xr: xr::XrState::default(),
             test_xr: false,
+            brain: brain::BrainState::default(),
+            cta: cta::CtaState::default(),
+            test_brain: false,
             volren: volren::VolRen::default(),
             test_vr: false,
             test_3d: false,
@@ -579,6 +589,8 @@ impl ViewerApp {
                 match app.ribbon_tab {
                     RibbonTab::Hematoma => app.panel_ctx = PanelCtx::Hematoma,
                     RibbonTab::Multi => app.panel_ctx = PanelCtx::Multi,
+                    RibbonTab::Brain => app.panel_ctx = PanelCtx::Brain,
+                    RibbonTab::Cta => app.panel_ctx = PanelCtx::Cta,
                     RibbonTab::Xray => {
                         app.panel_ctx = PanelCtx::Xray;
                         app.xr.show = true;
@@ -713,6 +725,7 @@ impl ViewerApp {
         self.hema_cache.borrow_mut().clear();
         self.tissue_cache.borrow_mut().clear();
         self.multi_cache.borrow_mut().clear();
+        self.brain_clear_cache();
         for vi in 0..self.views.len() {
             let Some(uid) = self.views[vi].series_uid.clone() else { continue };
             match self.find_series(&uid) {
@@ -1549,7 +1562,15 @@ impl ViewerApp {
             self.draw_hema_overlay(ui, vi, rect);
         }
         let tissue_blocked = self.analysis() && self.show_tissue && self.tissue_blocked(vi);
-        let tissue_on = self.analysis() && self.show_tissue && !tissue_blocked && self.tissue_available(vi);
+        let brain_on = self.brain_overlay_on(vi);
+        let tissue_blocked = tissue_blocked && !brain_on;
+        let tissue_on = self.analysis() && self.show_tissue && !tissue_blocked && self.tissue_available(vi) && !brain_on;
+        if brain_on {
+            self.draw_brain_overlay(ui, vi, rect);
+        }
+        if self.cta_overlay_on(vi) {
+            self.draw_cta_overlay(ui, vi, rect);
+        }
         if tissue_on {
             self.draw_tissue_overlay(ui, vi, rect);
         }
@@ -2033,9 +2054,9 @@ impl ViewerApp {
             })
         });
 
-        let hover_val = if hema_on || tissue_on || multi_on {
+        let hover_val = if hema_on || tissue_on || multi_on || brain_on {
             let ip = resp.hover_pos().and_then(|p| self.screen_to_image(vi, img_rect, p, frame.width, frame.height));
-            let extra = ip.and_then(|ip| if multi_on { self.multi_hover(vi, ip) } else if hema_on { self.hema_hover(vi, ip) } else { self.tissue_hover(vi, ip) });
+            let extra = ip.and_then(|ip| if multi_on { self.multi_hover(vi, ip) } else if hema_on { self.hema_hover(vi, ip) } else if brain_on { self.brain_hover(vi, ip) } else { self.tissue_hover(vi, ip) });
             match (hover_val, extra) {
                 (Some(a), Some(b)) => Some(format!("{a}
 {b}")),
@@ -4458,7 +4479,7 @@ impl eframe::App for ViewerApp {
         if let Some(path) = self.screenshot.clone() {
             ctx.request_repaint();
             // wait for folders given on the command line to be read and shown
-            let busy = self.lib.scanning > 0 || !self.pick.is_empty() || self.test_roi || self.test_bone || self.test_hema || self.test_auto || self.test_multi > 0 || self.auto_job.is_some() || self.test_3d || self.vol3d.busy() || self.test_xr || self.xr.pick_pending || self.test_vr || self.volren.busy();
+            let busy = self.lib.scanning > 0 || !self.pick.is_empty() || self.test_roi || self.test_bone || self.test_hema || self.test_auto || self.test_multi > 0 || self.auto_job.is_some() || self.test_3d || self.vol3d.busy() || self.test_xr || self.xr.pick_pending || self.test_vr || self.volren.busy() || self.test_brain || self.brain.busy();
             if busy {
                 self.shot_ready_at = self.frame_count + 90;
             }
@@ -4565,7 +4586,20 @@ impl eframe::App for ViewerApp {
         self.auto_job_step(ctx);
         self.vol3d_step(ctx);
         self.volren_step(ctx);
-        if self.test_vr && self.pick.is_empty() && self.lib.scanning == 0 && !self.lib.has_demo() {
+        self.brain_keep_fresh();
+        self.brain_step(ctx);
+        if self.test_brain && self.pick.is_empty() && self.lib.scanning == 0 {
+            // works on the built-in head phantom too
+            let a = self.active;
+            if self.views[a].current().is_some() {
+                self.test_brain = false;
+                self.select_tab(RibbonTab::Brain);
+                if let Ok(age) = std::env::var("DV_TEST_BRAIN_AGE") {
+                    self.brain.age_manual = age.parse().ok();
+                }
+            }
+        }
+        if self.test_vr && self.pick.is_empty() && self.lib.scanning == 0 && (!self.lib.has_demo() || std::env::var("DV_TEST_CTA").is_ok()) {
             let a = self.active;
             if self.views[a].last_dims.0 > 8 || self.views[a].geoms.iter().any(|g| g.is_some()) {
                 self.test_vr = false;
@@ -4573,6 +4607,11 @@ impl eframe::App for ViewerApp {
                 self.show_tissue = false;
                 if let Some(p) = std::env::var("DV_TEST_VR").ok().and_then(|s| s.parse::<usize>().ok()) {
                     self.volren.preset = p.min(crate::volprops::PRESETS.len() - 1);
+                }
+                if let Ok(m) = std::env::var("DV_TEST_CTA") {
+                    // CTA check: grey MIP, optionally with bone removed ("bone")
+                    self.volren.force_mip = true;
+                    self.volren.bone_rm = m.contains("bone");
                 }
                 self.volren_open(a);
             }
@@ -4725,6 +4764,20 @@ impl eframe::App for ViewerApp {
                 });
             });
         }
+        if side && self.cta.show && self.analysis() && self.panel_ctx == PanelCtx::Cta {
+            egui::SidePanel::right("cta").resizable(true).default_width(420.0).min_width(320.0).show(ctx, |ui| {
+                egui::ScrollArea::vertical().id_salt("cta_scroll").auto_shrink([false, false]).show(ui, |ui| {
+                    self.cta_panel(ui);
+                });
+            });
+        }
+        if side && self.brain.show && self.analysis() && self.panel_ctx == PanelCtx::Brain {
+            egui::SidePanel::right("brain").resizable(true).default_width(420.0).min_width(320.0).show(ctx, |ui| {
+                egui::ScrollArea::vertical().id_salt("brain_scroll").auto_shrink([false, false]).show(ui, |ui| {
+                    self.brain_panel(ui);
+                });
+            });
+        }
         if side && self.xr.show && self.analysis() && self.panel_ctx == PanelCtx::Xray {
             egui::SidePanel::right("xray").resizable(true).default_width(400.0).min_width(300.0).show(ctx, |ui| {
                 egui::ScrollArea::vertical().id_salt("xr_scroll").auto_shrink([false, false]).show(ui, |ui| {
@@ -4821,7 +4874,7 @@ impl eframe::App for ViewerApp {
         }
         // a background job started by a button this frame (3-D surface, whole-series auto-ROI)
         // must get its next frame even if the mouse does not move
-        if self.auto_job.is_some() || self.vol3d.busy() {
+        if self.auto_job.is_some() || self.vol3d.busy() || self.brain.busy() {
             ctx.request_repaint();
         }
     }

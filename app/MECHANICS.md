@@ -366,3 +366,80 @@ with the script noted in `volprops.rs`) — the Slicer License is shipped in THI
 with two images per position are reduced to one per position. The view replaces the image grid
 (side panels hidden by default, optional OS fullscreen). Needs OpenGL 3.3 / ES 3; otherwise a
 message points to the older point-cloud "표면 3D". Checks: `--test-vr` with `DV_TEST_VR=<preset>`.
+
+## CT Brain ribbon (round 17)
+
+**CT Brain** tab, right of CT·조직 분석 (`src/brain.rs` rules + 6 tests, `src/app/brain.rs` UI). Stored
+tab number 8 (appended, older saved numbers keep their meaning). `--test-brain` (works on the
+built-in head phantom; `DV_TEST_BRAIN_AGE=72` sets the age), `--tab brain`.
+* Segmentation without template or learned model: 3×3 median → bone (HU ≥ 300) widened by 1 px →
+  flood from the border = outside → largest enclosed soft-tissue region (≥ 10 cm²) = intracranial
+  cavity ("the skull is a jar"). Slices with an open ring (skull base, foramen magnum) are left out
+  and counted in a caution. Inside: CSF −10–15, brain 15–60, hyperdense 60–100, calcification ≥ 100 HU
+  (adjustable). CSF regions reaching within 10 mm of the inner table (or < 20 mm²) = sulci/cisterns,
+  the rest = ventricles.
+* Evans index without landmarks: cavity long axis (second moments, sign from the DICOM orientation,
+  falls back to it beyond 35°) = AP axis; frontal horn width = widest bilateral ventricle extent in
+  the anterior half of the ventricles; inner skull = widest cavity extent, same slice and
+  direction; series value = slice with the widest horns. Both lines drawn on the image (★ on that
+  slice). Rotation by 15° changes the index by < 0.02 (test).
+* Series job (≤ 25 ms per frame, progress), restarts by itself when settings or the active CT
+  series change. Volumes = Σ area × median slice spacing. BPF = (brain + hyperdense) / cavity.
+* Built-in references (offline): EI > 0.30 (Evans 1942; Relkin 2005 iNPH guidelines); Brix 2017
+  age/sex 97.5th percentiles 65–84 y (0.34/0.32, 0.36/0.33, 0.37/0.34, 0.37/0.36); 101 healthy-group
+  BPF means from Vågberg 2017 Table 1 (BPV/ICV rows kept in its pooled analysis). The paper gives
+  no coefficients, so the curve is this program's √n-weighted quadratic through those points and
+  the band is ±2 SD of study means (method spread, not a person-level range). Cauley 2020 (CT BPF,
+  n = 354) cited, not plotted (coefficients not verified).
+* Reading = a 2×2 rule table (EI above cut-off × BPF below curve − 2 SD) → normal / hydrocephalus
+  pattern / both (ex vacuo vs hydrocephalus) / atrophy; every rule is listed with its inputs.
+  Ventricle share of CSF and periventricular ΔHU are shown but not used (no validated cut-off).
+
+## CT Brain: skull closing, hemorrhage, ABC/2, midline shift (round 18)
+
+* Open skull rings (skull base, burr holes): closing of the bone mask by 3 / 5 / 8 mm with
+  geodesic grow-back, accepted only when the cavity it gives agrees with the neighbouring closed
+  slice (centre within 30 mm, area ≤ 1.3×); a second pass carries this outward slice by slice, so
+  the posterior fossa is counted. Slices rescued this way are counted separately in the totals.
+* Hemorrhage (`src/bleed.rs`, 4 tests): voxels 44–100 HU inside the cavity joined in 3-D
+  (6-connected, union-find). Each group goes through the rules in order and the first one that
+  applies names it: too small (< 0.1 mL) → faint (mean < 50 HU) → calcification (touches
+  ≥ 100 HU) → rim of the cavity (thin shell ≤ 2 mm) → falx (thin, on the midline) → extra-axial
+  (touches the inner table, crescent) → intraventricular → subarachnoid (in sulci) → ICH. Only
+  extra-axial / IVH / SAH / ICH are counted; the rest are listed as excluded with the rule.
+* Volume = voxel count × voxel volume. Automatic ABC/2 on the slice of largest area: A = longest
+  chord (Feret on the convex hull), B = widest extent perpendicular to A, C = slices × spacing
+  (and the commonly used weighted C); both are drawn on the image. The voxel / ABC/2 difference is
+  shown (ABC/2 assumes an ellipsoid: a cylinder reads 2/π ≈ −36 %, an irregular clot more).
+* Midline shift: septum (gap between the frontal horns) against the ideal midline (cavity long
+  axis), the largest over the series. Guideline checks: acute SDH thickness > 10 mm or MLS > 5 mm
+  (Bullock 2006, checked in the PDF); ICH ≥ 30 mL (Hemphill 2001, original not verified here, so
+  marked).
+* Panel: candidate table, guideline checks, voxel vs ABC/2 bars, excluded list; copy text and CSV
+  include MLS and every candidate with its rule.
+
+## CTA tab (round 19)
+
+**CTA** tab, right of CT Brain (stored tab number 9). Any region — head, neck, trunk, legs.
+`--tab cta`; `--test-vr` with `DV_TEST_CTA=1` (grey MIP) or `=bone` (bone removed) opens the 3-D
+check, also on the built-in phantom. Rules in `src/vessel.rs` (4 tests), UI in `src/app/cta.rs`.
+* 3-D: the GPU ray caster of round 16 (3D Slicer's method and presets, re-implemented — no Slicer
+  code linked) gained a grey MIP with a window (default 300/800 HU) and bone removal while loading.
+  "ROI만 3D로" crops the volume to the rectangle / ellipse ROI on the shown slice (selected one,
+  else the last) and to the start / end slices set in the ribbon. The ordinary 3-D button resets
+  the CTA mode.
+* Bone removal: cortex ≥ 700 HU (adjustable; a contrast lumen is usually 200–600 HU), plus marrow
+  holes of 1–40 cm² enclosed by cortex (vertebral bodies, long-bone shafts) — the transverse
+  foramina (< 1 cm²) and the cranial cavity (≫ 40 cm²) are not filled — widened by 1.5 mm for the
+  partial-volume halo. Vessels running within that distance of bone are cut with it: the limit of
+  threshold bone removal without a non-contrast or dual-energy scan.
+* Cross-section: every point annotation on the series is a site. Start at the brightest 3×3 mean
+  within 2 mm of the click (below 900 HU), grow the region above the half-maximum edge
+  ((lumen peak + median of the ring 1–3 mm outside) / 2, iterated 4×), calcium (≥ 1.5 × peak) not
+  lumen. Area, area-equivalent diameter, minimum caliper (true diameter of a round vessel cut
+  obliquely) and maximum diameter; "경계 불분명" when the search radius (25 mm, adjustable for the
+  aorta) is reached. One site can be the reference: % diameter (minimum diameters) and % area
+  stenosis against it (NASCET-style for the carotid: normal distal ICA as reference). 50 / 70 %
+  colours are the usual grade limits, not checked against an original here.
+* Limits: measured on the acquired (axial) plane — no centerline or curved reformat yet; small
+  vessels (< 3–4 pixels) read large from partial volume; stents and metal not handled.

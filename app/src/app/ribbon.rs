@@ -25,6 +25,10 @@ pub(super) enum RibbonTab {
     Multi,
     /// standing spine radiographs (AP + lateral)
     Xray,
+    /// head CT: brain volume, ventricles, atrophy
+    Brain,
+    /// CT angiography of any region
+    Cta,
 }
 
 impl RibbonTab {
@@ -37,6 +41,8 @@ impl RibbonTab {
             RibbonTab::Tissue => "CT·조직 분석",
             RibbonTab::Multi => "Multimodal muscle",
             RibbonTab::Xray => "Spine X-ray",
+            RibbonTab::Brain => "CT Brain",
+            RibbonTab::Cta => "CTA",
             RibbonTab::View => "보기",
         }
     }
@@ -44,10 +50,10 @@ impl RibbonTab {
         self as u8
     }
     pub fn from_u8(v: u8) -> RibbonTab {
-        [RibbonTab::Home, RibbonTab::Measure, RibbonTab::Muscle, RibbonTab::Hematoma, RibbonTab::Tissue, RibbonTab::View, RibbonTab::Multi, RibbonTab::Xray].get(v as usize).copied().unwrap_or(RibbonTab::Home)
+        [RibbonTab::Home, RibbonTab::Measure, RibbonTab::Muscle, RibbonTab::Hematoma, RibbonTab::Tissue, RibbonTab::View, RibbonTab::Multi, RibbonTab::Xray, RibbonTab::Brain, RibbonTab::Cta].get(v as usize).copied().unwrap_or(RibbonTab::Home)
     }
     fn is_analysis(self) -> bool {
-        matches!(self, RibbonTab::Muscle | RibbonTab::Hematoma | RibbonTab::Tissue | RibbonTab::Multi | RibbonTab::Xray)
+        matches!(self, RibbonTab::Muscle | RibbonTab::Hematoma | RibbonTab::Tissue | RibbonTab::Multi | RibbonTab::Xray | RibbonTab::Brain | RibbonTab::Cta)
     }
 }
 
@@ -58,6 +64,8 @@ pub(super) enum PanelCtx {
     Hematoma,
     Multi,
     Xray,
+    Brain,
+    Cta,
 }
 
 // ------------------------------------------------------------------------------------------
@@ -219,7 +227,7 @@ impl ViewerApp {
                 self.file_menu(ui, ctx);
             });
             ui.add_space(6.0);
-            let tabs: Vec<RibbonTab> = [RibbonTab::Home, RibbonTab::Measure, RibbonTab::Muscle, RibbonTab::Multi, RibbonTab::Hematoma, RibbonTab::Tissue, RibbonTab::Xray, RibbonTab::View]
+            let tabs: Vec<RibbonTab> = [RibbonTab::Home, RibbonTab::Measure, RibbonTab::Muscle, RibbonTab::Multi, RibbonTab::Hematoma, RibbonTab::Tissue, RibbonTab::Brain, RibbonTab::Cta, RibbonTab::Xray, RibbonTab::View]
                 .into_iter()
                 .filter(|t| !t.is_analysis() || self.analysis())
                 .collect();
@@ -228,6 +236,8 @@ impl ViewerApp {
                 let r = match t {
                     RibbonTab::Muscle => r.on_hover_text("지방분율(PDFF)·R2*, 척추뼈·근육 ROI, Bone ROI"),
                     RibbonTab::Hematoma => r.on_hover_text("T1·T2로 출혈 시기를 픽셀마다 판정해 색으로 표시"),
+                    RibbonTab::Cta => r.on_hover_text("CT 혈관조영: 머리·목·몸통·다리 어디든 ROI로 잘라 MIP/3D로 보고, 혈관 단면 지름·협착을 잽니다"),
+                    RibbonTab::Brain => r.on_hover_text("머리 CT: 뇌 부피·BPF, 뇌실(Evans index 자동), 수두증·위축을 문헌 기준과 비교"),
                     RibbonTab::Xray => r.on_hover_text("서서 찍은 AP·Lateral X-ray: 골두·척추체 측정, 골반 지표, 3D 모형"),
                     RibbonTab::Multi => r.on_hover_text("PDFF·R2*·T1·T2를 함께 써서 근육·지방·부종·뼈를 자동 분류하고 ROI 초안을 만듭니다"),
                     _ => r,
@@ -274,6 +284,8 @@ impl ViewerApp {
                         RibbonTab::Tissue => self.ribbon_tissue(ui),
                         RibbonTab::Multi => self.ribbon_multi(ui),
                         RibbonTab::Xray => self.ribbon_xray(ui),
+                        RibbonTab::Brain => self.ribbon_brain(ui),
+                        RibbonTab::Cta => self.ribbon_cta(ui),
                         RibbonTab::View => self.ribbon_view(ui),
                     }
                 });
@@ -294,6 +306,21 @@ impl ViewerApp {
                 self.hema_overlay = true;
             }
             RibbonTab::Tissue => self.show_tissue = true,
+            RibbonTab::Cta => {
+                self.panel_ctx = PanelCtx::Cta;
+                self.cta.show = true;
+                self.show_tissue = false;
+                self.hema_overlay = false;
+                self.multi_overlay = false;
+            }
+            RibbonTab::Brain => {
+                self.panel_ctx = PanelCtx::Brain;
+                self.brain.show = true;
+                // its own colours replace the other overlays while this tab is open
+                self.show_tissue = false;
+                self.hema_overlay = false;
+                self.multi_overlay = false;
+            }
             RibbonTab::Xray => {
                 self.panel_ctx = PanelCtx::Xray;
                 self.xr.show = true;
@@ -1015,6 +1042,135 @@ impl ViewerApp {
         });
     }
 
+    fn ribbon_cta(&mut self, ui: &mut Ui) {
+        let vi = self.active;
+        let ct = self.active_is_ct();
+        group(ui, "3D 혈관", |ui| {
+            if big_ex(ui, "혈", "MIP 3D\n(전체)", false, ct, "시리즈 전체를 흑백 최대 밝기 투영(MIP)으로 돌려 봅니다").clicked() {
+                self.cta_open_3d(vi, false);
+            }
+            if big_ex(ui, "✂", "ROI만\n3D로", false, ct, "영상에 그린 사각형(또는 타원) ROI와 시작·끝 영상 사이만 잘라 봅니다. 머리·목·다리 어디든").clicked() {
+                self.cta_open_3d(vi, true);
+            }
+            column(ui, |ui| {
+                ui.checkbox(&mut self.volren.bone_rm, "뼈 제거").on_hover_text("피질골(≥ 700 HU)과 그 안 골수를 지운 뒤 3D로 엽니다. 뼈에 바짝 붙은 혈관(예: 두개저 내경동맥, 추골동맥)은 함께 잘릴 수 있습니다");
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("MIP 창").small());
+                    ui.add(egui::DragValue::new(&mut self.volren.mip_wl.0).speed(5.0).suffix(""));
+                    ui.add(egui::DragValue::new(&mut self.volren.mip_wl.1).speed(5.0).range(10.0..=4000.0));
+                });
+            });
+        });
+        group(ui, "ROI 범위", |ui| {
+            if big_ex(ui, "□", "사각형\nROI 그리기", matches!(self.tool, Tool::Annot(AnnTool::Rect)), ct, "보고 싶은 혈관 둘레에 사각형을 그립니다 (가로·세로 범위)").clicked() {
+                self.set_tool(Tool::Annot(AnnTool::Rect));
+            }
+            column(ui, |ui| {
+                let idx = self.views[vi].index;
+                ui.horizontal(|ui| {
+                    if ui.small_button("시작 = 지금 영상").clicked() {
+                        self.cta.z_a = Some(idx);
+                    }
+                    ui.label(RichText::new(self.cta.z_a.map(|z| format!("{}", z + 1)).unwrap_or("—".into())).small());
+                });
+                ui.horizontal(|ui| {
+                    if ui.small_button("끝 = 지금 영상").clicked() {
+                        self.cta.z_b = Some(idx);
+                    }
+                    ui.label(RichText::new(self.cta.z_b.map(|z| format!("{}", z + 1)).unwrap_or("—".into())).small());
+                });
+                if ui.small_button("범위 해제").clicked() {
+                    self.cta.z_a = None;
+                    self.cta.z_b = None;
+                }
+            });
+        });
+        group(ui, "혈관 단면", |ui| {
+            if big_ex(ui, "•", "점 찍어\n지름 재기", matches!(self.tool, Tool::Annot(AnnTool::Point)), ct, "혈관 안을 클릭하면 단면 윤곽(반값 경계)과 최소·최대 지름, 면적을 보입니다").clicked() {
+                self.set_tool(Tool::Annot(AnnTool::Point));
+            }
+            if big(ui, "📋", "결과 패널", self.cta.show && self.panel_ctx == PanelCtx::Cta, "측정한 단면 목록, 기준 대비 협착률").clicked() {
+                self.cta.show = !(self.cta.show && self.panel_ctx == PanelCtx::Cta);
+                self.panel_ctx = PanelCtx::Cta;
+            }
+        });
+        group(ui, "혈관 창", |ui| {
+            column(ui, |ui| {
+                for (name, c, w) in [("CTA (300/800)", 300.0, 800.0), ("석회 (400/1500)", 400.0, 1500.0), ("연부 (40/400)", 40.0, 400.0)] {
+                    if ui.small_button(name).on_hover_text("영상 창과 MIP 창을 함께 바꿉니다").clicked() {
+                        self.volren.mip_wl = (c, w);
+                        let a = self.active;
+                        self.views[a].wl = Some((c as f64, w as f64));
+                    }
+                }
+            });
+        });
+        if !ct {
+            column(ui, |ui| {
+                ui.label(RichText::new("CT 창을 선택").small().weak());
+            });
+        }
+    }
+
+    fn ribbon_brain(&mut self, ui: &mut Ui) {
+        let vi = self.active;
+        let ct = self.active_is_ct();
+        group(ui, "분석", |ui| {
+            if big_ex(ui, "뇌", "뇌 분석\n실행", self.brain.busy(), ct, "지금 창의 머리 CT 시리즈 전체에서 두개강·뇌·CSF 부피와 Evans index를 구합니다 (자동, 표식 없음)").clicked() {
+                self.brain_start(vi);
+            }
+            if big(ui, "📋", "결과 패널", self.brain.show && self.panel_ctx == PanelCtx::Brain, "수치, 문헌 기준 그래프, 판정 규칙").clicked() {
+                self.brain.show = !(self.brain.show && self.panel_ctx == PanelCtx::Brain);
+                self.panel_ctx = PanelCtx::Brain;
+            }
+            if !ct {
+                column(ui, |ui| {
+                    ui.label(RichText::new("CT 창을 선택").small().weak());
+                });
+            }
+        });
+        group(ui, "영상 위 표시", |ui| {
+            column(ui, |ui| {
+                ui.checkbox(&mut self.brain.overlay, "구역 색칠");
+                ui.checkbox(&mut self.brain.lines, "Evans 측정선");
+                ui.add(egui::Slider::new(&mut self.brain.alpha, 0.15..=1.0).text("진하기").show_value(false));
+            });
+            column(ui, |ui| {
+                for c in [crate::brain::BClass::Vent, crate::brain::BClass::Ext, crate::brain::BClass::Brain] {
+                    let mut on = !self.brain.hide.contains(&(c as u8));
+                    ui.horizontal(|ui| {
+                        let (r, _) = ui.allocate_exact_size(Vec2::new(10.0, 10.0), Sense::hover());
+                        let (cr, cg, cb) = c.rgb();
+                        ui.painter().rect_filled(r, 2.0, Color32::from_rgb(cr, cg, cb));
+                        if ui.checkbox(&mut on, RichText::new(c.name()).small()).changed() {
+                            if on {
+                                self.brain.hide.remove(&(c as u8));
+                            } else {
+                                self.brain.hide.insert(c as u8);
+                            }
+                        }
+                    });
+                }
+            });
+        });
+        group(ui, "이동", |ui| {
+            let has = self.brain.run.as_ref().map(|r| r.totals.evans.is_some()).unwrap_or(false);
+            if big_ex(ui, "📏", "Evans 최대\n영상으로", false, has, "전각이 가장 넓은 영상으로 갑니다 (측정선 확인)").clicked() {
+                self.brain_goto_evans();
+            }
+        });
+        if let Some(run) = &self.brain.run {
+            let t = &run.totals;
+            group(ui, "요약", |ui| {
+                column(ui, |ui| {
+                    ui.label(RichText::new(format!("ICV {:.0} mL · 뇌 {:.0} mL", t.icv, t.brain + t.dense)).small());
+                    ui.label(RichText::new(format!("BPF {:.3}", t.bpf)).small().strong());
+                    ui.label(RichText::new(match t.evans { Some((ei, _, _)) => format!("Evans index {ei:.3}"), None => "Evans index —".into() }).small().strong());
+                });
+            });
+        }
+    }
+
     fn ribbon_tissue(&mut self, ui: &mut Ui) {
         let vi = self.active;
         let blocked = self.tissue_blocked(vi);
@@ -1053,6 +1209,9 @@ impl ViewerApp {
                     self.volren_close(ui.ctx());
                 } else {
                     let a = self.active;
+                    // the ordinary 3-D view: colour presets, bone kept (the CTA tab sets its own)
+                    self.volren.force_mip = false;
+                    self.volren.bone_rm = false;
                     self.volren_open(a);
                 }
             }
