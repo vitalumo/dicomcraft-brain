@@ -3,6 +3,7 @@
 mod annot;
 mod bleed;
 mod brain;
+mod cog;
 mod app;
 mod dicom_load;
 mod hematoma;

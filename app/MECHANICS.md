@@ -443,3 +443,33 @@ check, also on the built-in phantom. Rules in `src/vessel.rs` (4 tests), UI in `
   colours are the usual grade limits, not checked against an original here.
 * Limits: measured on the acquired (axial) plane — no centerline or curved reformat yet; small
   vessels (< 3–4 pixels) read large from partial volume; stents and metal not handled.
+
+## Cognition view, 3-D midline, hand-placed Evans, legend placement (round 20)
+
+* CT Brain stacks the analysed slices into a volume (`src/cog.rs`: HU + classes, ≤ 256 px
+  in-plane) while it walks the series.
+* Midline: one midsagittal plane for the whole head, by mirror symmetry of the intracranial cavity
+  (share of cavity voxels whose reflection is cavity; coordinate search over in-plane angle, tilt
+  and offset, rotations about the cavity centroid; start = mean of the per-slice long axes). Each
+  slice's ideal midline and septum shift come from that plane. Test: an ellipsoid turned 8° and
+  shifted 5 mm with asymmetric content inside → angle within 1°, offset within 1 mm. Panel shows
+  the symmetry score of the plane vs the per-slice axes and the plane's tilt.
+* Hand-placed Evans: [이 영상에서 직접 조정] starts from the slice's automatic lines; 7 draggable
+  markers (frontal horn ends, inner skull ends, midline front/back, septum). The result replaces
+  the Evans index and the midline shift everywhere (`run.totals`; `run.auto_totals` keeps the
+  automatic values, [자동으로 되돌리기]). The 5 slices with the largest automatic index are
+  listed to jump to. Kept across a recalculation of the same series.
+* Panel mode "인지기능 관련 소견": cards with traffic lights and the rule on hover — global
+  atrophy (BPF vs age), Evans, callosal angle, MTA (visual 0–4, Claus 2017 CT cut-offs by age:
+  < 65 ≥ 1.0, 65–74 ≥ 1.5, ≥ 75 ≥ 2.0), white matter ΔHU (reference only), treatable causes
+  (hemorrhage candidates, MLS > 5 mm, hydrocephalus pattern), MMSE / MoCA scores typed in (no
+  judgement). States that CT cannot diagnose dementia or its cause.
+* Coronal reformat (MPR) perpendicular to the cavity's AP axis, default position = ventricles'
+  centre of mass (posterior commissure approximated), slider ±50 mm. Callosal angle = 180° − the
+  two lateral-ventricle roof slopes (lines fitted to the upper boundary over the medial half of
+  each ventricle); values outside 30–170° or roofs rising laterally are "측정 불가". Ishii 2008
+  cited; the 90° cut-off is marked unverified. CSF-by-height profile for DESH, shown only.
+* On-pane legends go into the empty margin beside the image (left when a colour bar is on the
+  right); with no room, a compact form above the lower-left W/L text.
+* Checks: `--test-brain` with `DV_TEST_BRAIN_COG=1` (cognition view) or `DV_TEST_BRAIN_MANUAL=1`
+  (hand-placement on the Evans slice).

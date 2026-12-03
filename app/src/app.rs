@@ -19,6 +19,7 @@ use crate::render;
 use crate::hematoma;
 
 mod brain;
+mod cogpanel;
 mod cta;
 mod hema;
 mod fatgrade;
@@ -415,6 +416,7 @@ pub struct ViewerApp {
     /// CT angiography: lumen cross-sections, ROI for the 3-D view
     cta: cta::CtaState,
     pub test_brain: bool,
+    test_brain_manual: bool,
     /// GPU volume rendering of a CT series (fills the image area)
     volren: volren::VolRen,
     pub test_vr: bool,
@@ -572,6 +574,7 @@ impl ViewerApp {
             brain: brain::BrainState::default(),
             cta: cta::CtaState::default(),
             test_brain: false,
+            test_brain_manual: false,
             volren: volren::VolRen::default(),
             test_vr: false,
             test_3d: false,
@@ -2072,7 +2075,7 @@ impl ViewerApp {
         }
         if self.show_overlay {
             let legends = self.pane_legends(vi, color_mode, c - w / 2.0, c + w / 2.0, hema_on, tissue_on, multi_on);
-            self.draw_pane_legends(&painter, rect, &legends);
+            self.draw_pane_legends(&painter, rect, img_rect, color_mode, &legends);
         }
         if !img.notes.is_empty() {
             let badge = Rect::from_min_size(rect.center_top() + Vec2::new(-36.0, 4.0), Vec2::new(72.0, 20.0));
@@ -4479,7 +4482,7 @@ impl eframe::App for ViewerApp {
         if let Some(path) = self.screenshot.clone() {
             ctx.request_repaint();
             // wait for folders given on the command line to be read and shown
-            let busy = self.lib.scanning > 0 || !self.pick.is_empty() || self.test_roi || self.test_bone || self.test_hema || self.test_auto || self.test_multi > 0 || self.auto_job.is_some() || self.test_3d || self.vol3d.busy() || self.test_xr || self.xr.pick_pending || self.test_vr || self.volren.busy() || self.test_brain || self.brain.busy();
+            let busy = self.lib.scanning > 0 || !self.pick.is_empty() || self.test_roi || self.test_bone || self.test_hema || self.test_auto || self.test_multi > 0 || self.auto_job.is_some() || self.test_3d || self.vol3d.busy() || self.test_xr || self.xr.pick_pending || self.test_vr || self.volren.busy() || self.test_brain || self.brain.busy() || self.test_brain_manual;
             if busy {
                 self.shot_ready_at = self.frame_count + 90;
             }
@@ -4588,6 +4591,12 @@ impl eframe::App for ViewerApp {
         self.volren_step(ctx);
         self.brain_keep_fresh();
         self.brain_step(ctx);
+        if self.test_brain_manual && self.brain.run.is_some() && !self.brain.busy() {
+            self.test_brain_manual = false;
+            self.brain_goto_evans();
+            let a = self.active;
+            self.brain_manual_start(a);
+        }
         if self.test_brain && self.pick.is_empty() && self.lib.scanning == 0 {
             // works on the built-in head phantom too
             let a = self.active;
@@ -4597,6 +4606,10 @@ impl eframe::App for ViewerApp {
                 if let Ok(age) = std::env::var("DV_TEST_BRAIN_AGE") {
                     self.brain.age_manual = age.parse().ok();
                 }
+                if std::env::var("DV_TEST_BRAIN_COG").is_ok() {
+                    self.brain.mode = 1;
+                }
+                self.test_brain_manual = std::env::var("DV_TEST_BRAIN_MANUAL").is_ok();
             }
         }
         if self.test_vr && self.pick.is_empty() && self.lib.scanning == 0 && (!self.lib.has_demo() || std::env::var("DV_TEST_CTA").is_ok()) {

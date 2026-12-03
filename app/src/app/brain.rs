@@ -6,7 +6,7 @@
 
 use super::*;
 use crate::bleed::{self, Bleed};
-use crate::brain::{self, BClass, Closing, Orient, Pattern, Settings, Sex, SliceResult, SliceSummary, Totals, Tri};
+use crate::brain::{self, BClass, Closing, Evans, Orient, Pattern, Settings, Sex, SliceResult, SliceSummary, Totals, Tri};
 
 /// Widening steps tried on slices whose skull ring is open (foramina, posterior fossa), mm.
 const CLOSE_STEPS: [f64; 3] = [3.0, 5.0, 8.0];
@@ -27,6 +27,10 @@ struct BrainJob {
     /// second pass: positions still to try with a closed ring, and the direction
     pass2: Vec<(usize, isize)>,
     in_pass2: bool,
+    /// the slices stacked into a volume (for the coronal reformat of the cognition view)
+    vol: Option<crate::cog::Vol>,
+    /// +1 when the slice order runs towards the top of the head
+    up: f64,
 }
 
 pub(super) struct BrainRun {
@@ -39,6 +43,11 @@ pub(super) struct BrainRun {
     /// stack index → (pixel, bleed number) of every grouped voxel, for the overlay
     pub bleed_px: HashMap<usize, Vec<(u32, u16)>>,
     pub grid: (usize, usize, f64, f64),
+    pub vol: Option<Rc<crate::cog::Vol>>,
+    /// midsagittal plane from the cavity's mirror symmetry (the ideal midline of every slice)
+    pub msp: Option<crate::cog::Plane>,
+    /// totals as measured automatically (`totals` holds the manual Evans / midline when set)
+    pub auto_totals: Totals,
 }
 
 impl BrainRun {
@@ -64,8 +73,26 @@ pub(super) struct BrainState {
     pub run: Option<BrainRun>,
     pub note: String,
     cache: RefCell<HashMap<AKey, (u64, Rc<SliceResult>)>>,
-    fit: brain::BpfFit,
+    pub fit: brain::BpfFit,
+    /// 0 = volumes / hemorrhage, 1 = findings related to cognition
+    pub mode: u8,
+    pub cog: super::cogpanel::CogState,
+    /// Evans lines / midline / septum placed by hand (they replace the automatic ones)
+    pub manual: Option<ManualEvans>,
+    /// the markers can be dragged
+    pub edit: bool,
 }
+
+/// Hand-placed Evans measurement on one slice, image pixels: frontal horns a/b, inner skull a/b,
+/// midline a/b, septum.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct ManualEvans {
+    pub uid: String,
+    pub stack_index: usize,
+    pub p: [(f32, f32); 7],
+}
+
+pub(super) const MARKER_NAMES: [&str; 7] = ["전각 오른쪽 끝", "전각 왼쪽 끝", "두개 안쪽 오른쪽", "두개 안쪽 왼쪽", "중심선 앞", "중심선 뒤", "투명중격"];
 
 impl Default for BrainState {
     fn default() -> Self {
@@ -87,6 +114,10 @@ impl Default for BrainState {
             note: String::new(),
             cache: RefCell::new(HashMap::new()),
             fit: brain::bpf_fit(),
+            mode: 0,
+            cog: Default::default(),
+            manual: None,
+            edit: false,
         }
     }
 }
@@ -191,6 +222,7 @@ impl ViewerApp {
             })
             .collect();
         let mut dz = 5.0;
+        let up = cur.map(|c| if c.normal()[2] < 0.0 { -1.0 } else { 1.0 }).unwrap_or(1.0);
         if let Some(c) = cur {
             let n = c.normal();
             order.sort_by(|a, b| {
@@ -217,7 +249,7 @@ impl ViewerApp {
         let sig = settings_sig(&self.brain.st);
         self.brain.note.clear();
         audit(&format!("CT Brain 분석 시작,{},", v.title.replace(',', " ")));
-        self.brain.job = Some(BrainJob { vi, uid, title: v.title.clone(), sig, order, dz, next: 0, waited: 0, out: Vec::new(), grid: None, pass2: Vec::new(), in_pass2: false });
+        self.brain.job = Some(BrainJob { vi, uid, title: v.title.clone(), sig, order, dz, next: 0, waited: 0, out: Vec::new(), grid: None, pass2: Vec::new(), in_pass2: false, vol: None, up });
     }
 
     /// One slice of the job; Ok(true) = done, Ok(false) = wait for the image.
@@ -244,6 +276,213 @@ impl ViewerApp {
         }
     }
 
+    /// Fit the midsagittal plane to the stacked cavity and redraw every slice's ideal midline and
+    /// septum shift from it (one plane for the whole head instead of one axis per slice, which
+    /// a tilted head or an asymmetric slice can turn).
+    fn brain_fit_midline(&mut self, job: &mut BrainJob) -> Option<crate::cog::Plane> {
+        let v = job.vol.as_ref()?;
+        let (_, _, sx, sy) = job.grid?;
+        // start: the mean of the slices' left axes, through their centres
+        let axes: Vec<brain::Axes> = job.out.iter().filter(|s| s.closed).filter_map(|s| s.axes).collect();
+        if axes.len() < 3 {
+            return None;
+        }
+        let (lx, ly) = axes.iter().fold((0.0, 0.0), |a, x| (a.0 + x.left.0, a.1 + x.left.1));
+        let l = (lx * lx + ly * ly).sqrt().max(1e-9);
+        let (lx, ly) = (lx / l, ly / l);
+        // axes mm (pixel index × spacing) → volume mm (+ half a pixel)
+        let d0 = axes.iter().map(|a| lx * (a.c.0 + 0.5 * sx) + ly * (a.c.1 + 0.5 * sy)).sum::<f64>() / axes.len() as f64;
+        let plane = crate::cog::midsagittal(v, [lx, ly, 0.0], d0)?;
+        let dz = job.dz;
+        for (k, s) in job.out.iter_mut().enumerate() {
+            let Some(e) = s.evans.as_mut() else { continue };
+            let zmm = (k as f64 + 0.5) * dz;
+            let Some(((px, py), (dx, dy))) = plane.line_on(zmm) else { continue };
+            // keep the old line's length: project its ends onto the new line (pixels = volume mm / spacing)
+            let proj = |q: (f32, f32)| {
+                let (qx, qy) = (q.0 as f64 * sx, q.1 as f64 * sy);
+                let t = (qx - px) * dx + (qy - py) * dy;
+                (((px + dx * t) / sx) as f32, ((py + dy * t) / sy) as f32)
+            };
+            e.midline.a = proj(e.midline.a);
+            e.midline.b = proj(e.midline.b);
+            if let Some(sp) = e.septum {
+                e.shift_mm = Some(plane.signed_mm(sp.0 as f64 * sx, sp.1 as f64 * sy, zmm));
+            }
+        }
+        Some(plane)
+    }
+
+    /// Evans / midline: hand adjustment, candidate slices, the midsagittal plane.
+    fn brain_evans_tools(&mut self, ui: &mut egui::Ui) {
+        let Some(run) = &self.brain.run else { return };
+        let vi = self.active;
+        let idx = self.views[vi].index;
+        let manual = self.brain.manual.clone().filter(|m| m.uid == run.uid);
+        // the 5 slices with the largest automatic Evans index
+        let mut cand: Vec<(f64, usize, f64)> = run.slices.iter().filter_map(|s| s.evans.map(|e| (e.index(), s.stack_index, e.shift_mm.unwrap_or(0.0)))).collect();
+        cand.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal));
+        cand.truncate(5);
+        let msp = run.msp;
+        let mut goto = None;
+        let mut start = false;
+        let mut clear = false;
+        egui::Frame::none().fill(Color32::from_rgb(24, 28, 36)).rounding(5.0).inner_margin(6.0).show(ui, |ui| {
+            ui.label(RichText::new("Evans · 중심선 확인/수정").strong());
+            ui.horizontal_wrapped(|ui| {
+                match &manual {
+                    Some(m) => {
+                        ui.label(RichText::new(format!("수동 측정 중: {}번 영상", m.stack_index + 1)).color(Color32::from_rgb(255, 230, 60)));
+                        ui.checkbox(&mut self.brain.edit, "마커 이동").on_hover_text("영상 위 7개 점(전각 양끝, 두개 안쪽 양끝, 중심선 앞뒤, 투명중격)을 끌어 옮깁니다");
+                        if m.stack_index != idx && ui.small_button("그 영상으로").clicked() {
+                            goto = Some(m.stack_index);
+                        }
+                        if ui.small_button("이 영상으로 다시").on_hover_text("지금 보이는 영상에서 자동 선을 출발점으로 다시 놓습니다").clicked() {
+                            start = true;
+                        }
+                        if ui.small_button("자동으로 되돌리기").clicked() {
+                            clear = true;
+                        }
+                    }
+                    None => {
+                        if ui.button("✋ 이 영상에서 직접 조정").on_hover_text("지금 보이는 영상의 자동 측정선을 출발점으로, 마커를 끌어 고칩니다. 고친 값이 Evans index와 중심선 이동을 대신합니다").clicked() {
+                            start = true;
+                        }
+                    }
+                }
+            });
+            if !cand.is_empty() {
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(RichText::new("자동 Evans 큰 순:").small());
+                    for (ei, si, _) in &cand {
+                        if ui.selectable_label(*si == idx, RichText::new(format!("{}번 {:.3}", si + 1, ei)).small()).on_hover_text("그 영상으로 이동 — 전각(frontal horn)이 맞게 잡혔는지 확인").clicked() {
+                            goto = Some(*si);
+                        }
+                    }
+                });
+                ui.label(RichText::new("Evans index는 전각(앞뿔)의 최대 폭입니다. 몸통·뒤뿔을 잡았거나 다른 높이면 맞는 영상으로 가서 [직접 조정]하세요.").small().weak());
+            }
+            match msp {
+                Some(p) => {
+                    let tilt = p.n[2].asin().to_degrees();
+                    ui.label(
+                        RichText::new(format!(
+                            "중심선: 두개강 좌우 대칭면(3D)에서 — 대칭 일치 {:.1}% (슬라이스별 장축 {:.1}%), 면 기울기 {:+.1}°",
+                            p.score * 100.0,
+                            p.start_score * 100.0,
+                            tilt
+                        ))
+                        .small(),
+                    )
+                    .on_hover_text("두개강(두개골 안쪽)을 어떤 면에 비춰 겹치는 비율이 가장 큰 면을 머리 전체에서 하나 찾습니다. 뇌가 밀려도 두개골은 그대로이므로 '원래 중심선' 기준이 됩니다. 두개골 자체가 비대칭이면 틀릴 수 있어 직접 조정할 수 있습니다.");
+                }
+                None => {
+                    ui.label(RichText::new("중심선: 슬라이스별 두개강 장축 (대칭면을 구하지 못함 — 다시 계산 필요할 수 있음)").small().weak());
+                }
+            }
+        });
+        if let Some(si) = goto {
+            self.views[vi].index = si.min(self.views[vi].stack.len().saturating_sub(1));
+            self.sync_from(vi);
+        }
+        if clear {
+            self.brain_manual_clear();
+        } else if start {
+            self.brain_manual_start(vi);
+        }
+        ui.add_space(4.0);
+    }
+
+    /// Start hand placement on the shown slice, from its automatic lines.
+    pub(super) fn brain_manual_start(&mut self, vi: usize) {
+        let Some(run) = &self.brain.run else { return };
+        if self.views[vi].series_uid.as_deref() != Some(run.uid.as_str()) {
+            self.brain.note = "결과와 같은 시리즈의 창에서 하세요.".into();
+            return;
+        }
+        let idx = self.views[vi].index;
+        let auto = run.slices.iter().find(|s| s.stack_index == idx).and_then(|s| s.evans);
+        let (w, h) = (run.grid.0 as f32, run.grid.1 as f32);
+        let p = match auto {
+            Some(e) => [e.horns.a, e.horns.b, e.skull.a, e.skull.b, e.midline.a, e.midline.b, e.septum.unwrap_or(((e.horns.a.0 + e.horns.b.0) / 2.0, (e.horns.a.1 + e.horns.b.1) / 2.0))],
+            None => {
+                let (cx, cy) = (w / 2.0, h / 2.0);
+                [(cx - w * 0.12, cy - h * 0.12), (cx + w * 0.12, cy - h * 0.12), (cx - w * 0.35, cy), (cx + w * 0.35, cy), (cx, cy - h * 0.4), (cx, cy + h * 0.4), (cx, cy - h * 0.12)]
+            }
+        };
+        self.brain.manual = Some(ManualEvans { uid: run.uid.clone(), stack_index: idx, p });
+        self.brain.edit = true;
+        self.brain.lines = true;
+        self.brain_apply_manual();
+        audit(&format!("CT Brain Evans 수동 측정 시작,{},", idx + 1));
+    }
+
+    pub(super) fn brain_manual_clear(&mut self) {
+        self.brain.manual = None;
+        self.brain.edit = false;
+        if let Some(run) = self.brain.run.as_mut() {
+            run.totals = run.auto_totals.clone();
+        }
+    }
+
+    /// The Evans structure of the hand-placed markers.
+    fn manual_evans(m: &ManualEvans, sx: f64, sy: f64, left: (f64, f64)) -> Evans {
+        let mm = |a: (f32, f32), b: (f32, f32)| (((a.0 - b.0) as f64 * sx).powi(2) + ((a.1 - b.1) as f64 * sy).powi(2)).sqrt();
+        let p = &m.p;
+        // septum distance from the midline, + towards the patient's left
+        let (ax, ay) = (p[4].0 as f64 * sx, p[4].1 as f64 * sy);
+        let (bx, by) = (p[5].0 as f64 * sx, p[5].1 as f64 * sy);
+        let l = ((bx - ax).powi(2) + (by - ay).powi(2)).sqrt().max(1e-9);
+        let (mut nx, mut ny) = (-(by - ay) / l, (bx - ax) / l);
+        if nx * left.0 + ny * left.1 < 0.0 {
+            nx = -nx;
+            ny = -ny;
+        }
+        let shift = (p[6].0 as f64 * sx - ax) * nx + (p[6].1 as f64 * sy - ay) * ny;
+        Evans {
+            horns: brain::Line { a: p[0], b: p[1], mm: mm(p[0], p[1]) },
+            skull: brain::Line { a: p[2], b: p[3], mm: mm(p[2], p[3]) },
+            septum: Some(p[6]),
+            shift_mm: Some(shift),
+            midline: brain::Line { a: p[4], b: p[5], mm: mm(p[4], p[5]) },
+        }
+    }
+
+    /// Put the hand-placed measurement into the totals (Evans index and midline shift).
+    pub(super) fn brain_apply_manual(&mut self) {
+        let Some(m) = self.brain.manual.clone() else { return };
+        let Some(run) = self.brain.run.as_mut() else { return };
+        if run.uid != m.uid {
+            return;
+        }
+        let mut t = run.auto_totals.clone();
+        if let Some(k) = run.slices.iter().position(|s| s.stack_index == m.stack_index) {
+            let left = run.slices[k].axes.map(|a| a.left).unwrap_or((1.0, 0.0));
+            let e = Self::manual_evans(&m, run.grid.2, run.grid.3, left);
+            if e.skull.mm > 1.0 {
+                t.evans = Some((e.index(), k, e));
+                t.shift = e.shift_mm.map(|s| (s, k));
+            }
+        }
+        run.totals = t;
+    }
+
+    /// Copy one analysed slice (HU and classes) into the job's volume.
+    fn brain_vol_put(&self, job: &mut BrainJob, pos: usize, r: &SliceResult) {
+        let si = job.order[pos];
+        let Some(key) = self.views[job.vi].stack.get(si) else { return };
+        let Entry::Ready(img) = self.dec.get(&key.0, false) else { return };
+        let Some(f) = img.frames.get((key.1 as usize).min(img.frames.len().saturating_sub(1))) else { return };
+        let Pixels::Mono(px) = &f.pixels else { return };
+        if f.width as usize != r.w || f.height as usize != r.h {
+            return;
+        }
+        let vol = job.vol.get_or_insert_with(|| crate::cog::Vol::new(r.w, r.h, job.order.len(), r.sx, r.sy, job.dz, job.up));
+        if vol.w * vol.stride >= r.w && vol.h * vol.stride >= r.h {
+            vol.put(pos, px, &r.class, r.w, r.h);
+        }
+    }
+
     /// A few slices per frame (≤ 25 ms), so the window stays usable.
     /// Pass 1: every slice with the ordinary one-pixel closing. Pass 2: from each measured
     /// slice outwards, open-ring neighbours are retried with a wider closing that must match the
@@ -261,6 +500,7 @@ impl ViewerApp {
             let pos = job.next;
             match self.brain_job_slice(&mut job, pos, Closing::default()) {
                 Ok(Some(r)) => {
+                    self.brain_vol_put(&mut job, pos, &r);
                     job.out.push(SliceSummary::of(job.order[pos], &r));
                     job.next += 1;
                 }
@@ -328,6 +568,7 @@ impl ViewerApp {
             }
             job.pass2.pop();
             if let Some(r) = got {
+                self.brain_vol_put(&mut job, k, &r);
                 job.out[k] = SliceSummary::of(job.order[k], &r);
                 let nk = k as isize + dir;
                 if nk >= 0 && (nk as usize) < job.out.len() && !job.out[nk as usize].closed {
@@ -340,7 +581,8 @@ impl ViewerApp {
                 return;
             }
         }
-        // done: totals and hemorrhage grouping
+        // done: midsagittal plane, totals and hemorrhage grouping
+        let msp = self.brain_fit_midline(&mut job);
         let totals = brain::totals(&job.out, job.dz);
         if totals.n_closed == 0 {
             self.brain.note = "두개골로 둘러싸인 뇌를 찾지 못했습니다. 머리 CT인지, 뼈가 영상에 들어 있는지 확인하세요.".into();
@@ -357,7 +599,15 @@ impl ViewerApp {
         if nb > 0 {
             audit(&format!("CT Brain 출혈 후보 {nb}개,{},", job.title.replace(',', " ")));
         }
-        self.brain.run = Some(BrainRun { uid: job.uid, title: job.title, sig: job.sig, slices: job.out, totals, bleeds, bleed_px, grid });
+        let vol = job.vol.take().map(Rc::new);
+        let keep_manual = self.brain.manual.as_ref().map(|m| m.uid == job.uid).unwrap_or(false);
+        self.brain.run = Some(BrainRun { uid: job.uid, title: job.title, sig: job.sig, slices: job.out, auto_totals: totals.clone(), totals, bleeds, bleed_px, grid, vol, msp });
+        if keep_manual {
+            self.brain_apply_manual();
+        } else {
+            self.brain.manual = None;
+            self.brain.edit = false;
+        }
         ctx.request_repaint();
     }
 
@@ -487,8 +737,18 @@ impl ViewerApp {
             }
         };
         // Evans index lines, ideal midline and septum
+        let manual_here = self.brain.manual.as_ref().filter(|m| m.stack_index == idx && run_here.map(|run| run.uid == m.uid).unwrap_or(false)).cloned();
+        let ev = match (&manual_here, run_here) {
+            (Some(m), Some(run)) => {
+                let left = run.slices.iter().find(|s| s.stack_index == idx).and_then(|s| s.axes).map(|a| a.left).unwrap_or((1.0, 0.0));
+                Some(Self::manual_evans(m, run.grid.2, run.grid.3, left))
+            }
+            // the series result carries the midline of the midsagittal plane
+            (None, Some(run)) => run.slices.iter().find(|s| s.stack_index == idx).and_then(|s| s.evans).or(r.evans),
+            _ => r.evans,
+        };
         if self.brain.lines {
-            if let Some(e) = r.evans {
+            if let Some(e) = ev {
                 let best = run_here.and_then(|run| run.totals.evans.map(|(_, k, _)| run.slices[k].stack_index)) == Some(idx);
                 let (hc, sc, mc) = (Color32::from_rgb(255, 230, 60), Color32::from_rgb(120, 255, 140), Color32::from_rgb(90, 220, 255));
                 line(&e.horns, hc);
@@ -509,7 +769,42 @@ impl ViewerApp {
                     painter.circle_stroke(p, 5.0, Stroke::new(2.0_f32, mc));
                     txt += &format!("\n중심선 이동 {:.1} mm {}", m.abs(), if m.abs() < 0.5 { "" } else if m > 0.0 { "(환자 좌측으로)" } else { "(환자 우측으로)" });
                 }
+                if manual_here.is_some() {
+                    txt += "\n(수동 측정)";
+                }
                 shadow_text(&painter, to(e.horns.b) + Vec2::new(8.0, -6.0), Align2::LEFT_BOTTOM, &txt, 13.0, hc);
+            }
+        }
+        // draggable markers of the hand-placed measurement (applied at the end of this function)
+        let mut moved: Option<(usize, (f32, f32))> = None;
+        if let (Some(m), true) = (&manual_here, self.brain.lines) {
+            for (i, q) in m.p.iter().enumerate() {
+                let sp = to(*q);
+                let col = match i {
+                    0 | 1 => Color32::from_rgb(255, 230, 60),
+                    2 | 3 => Color32::from_rgb(120, 255, 140),
+                    _ => Color32::from_rgb(90, 220, 255),
+                };
+                if self.brain.edit {
+                    let resp = ui.interact(Rect::from_center_size(sp, Vec2::splat(18.0)), egui::Id::new(("evans-marker", i)), Sense::drag());
+                    let hot = resp.hovered() || resp.dragged();
+                    if hot {
+                        ui.ctx().set_cursor_icon(egui::CursorIcon::Grab);
+                    }
+                    if resp.dragged() {
+                        if let Some(pos) = resp.interact_pointer_pos() {
+                            if let Some(ip) = self.screen_to_image(vi, disp, pos, r.w as u32, r.h as u32) {
+                                moved = Some((i, (ip.x, ip.y)));
+                            }
+                        }
+                    }
+                    let resp = resp.on_hover_text(MARKER_NAMES[i]);
+                    let _ = resp;
+                    painter.circle_filled(sp, if hot { 7.0 } else { 5.5 }, Color32::BLACK);
+                    painter.circle_stroke(sp, if hot { 7.0 } else { 5.5 }, Stroke::new(2.0_f32, col));
+                } else {
+                    painter.circle_filled(sp, 3.0, col);
+                }
             }
         }
         // A and B of each hemorrhage on its largest slice
@@ -538,6 +833,13 @@ impl ViewerApp {
             shadow_text(&painter, rect.left_top() + Vec2::new(10.0, 40.0), Align2::LEFT_TOP, &format!("CT Brain: {}", r.note.unwrap_or("측정 안 함")), 13.0, WARN);
         } else if r.closing.expect.is_some() {
             shadow_text(&painter, rect.left_top() + Vec2::new(10.0, 40.0), Align2::LEFT_TOP, &format!("CT Brain: 열린 두개골 고리를 {:.0} mm 닫아 측정 (옆 영상 기준)", r.closing.close_mm), 12.0, Color32::from_rgb(180, 210, 255));
+        }
+        if let Some((i, q)) = moved {
+            if let Some(mm) = self.brain.manual.as_mut() {
+                mm.p[i] = q;
+            }
+            self.brain_apply_manual();
+            ui.ctx().request_repaint();
         }
     }
 
@@ -596,6 +898,7 @@ impl ViewerApp {
                 self.brain_goto_evans();
             }
         });
+        self.brain_evans_tools(ui);
         // patient
         let (age, sex, src) = self.brain_patient();
         ui.horizontal_wrapped(|ui| {
@@ -620,6 +923,15 @@ impl ViewerApp {
                 }
             });
         });
+        ui.horizontal(|ui| {
+            ui.selectable_value(&mut self.brain.mode, 0, RichText::new("뇌 부피 · 출혈").strong());
+            ui.selectable_value(&mut self.brain.mode, 1, RichText::new("인지기능 관련 소견").strong()).on_hover_text("치매·인지저하와 관련된 CT 소견을 한눈에: 위축, 수두증(뇌량각), 내측두엽, 백질, 치료 가능한 원인");
+        });
+        ui.separator();
+        if self.brain.mode == 1 {
+            self.cog_panel(ui, age, sex);
+            return;
+        }
         let Some(run) = &self.brain.run else {
             ui.label(RichText::new("머리 CT(축상) 창을 고르면 자동으로 분석합니다.").weak());
             return;
