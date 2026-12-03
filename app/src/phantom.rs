@@ -12,13 +12,11 @@ fn ellipse(x: f32, y: f32, cx: f32, cy: f32, a: f32, b: f32, ang: f32) -> bool {
     (u * u) / (a * a) + (v * v) / (b * b) <= 1.0
 }
 
-/// Values in Hounsfield-like units; slice `k` of `n` changes the inner structures a little.
-pub fn slice(k: usize, n: usize) -> Frame {
+/// Value at pixel (i, j) of a 256² axial slice at height fraction `t` (0..1); `k` seeds the noise.
+fn value(i: usize, j: usize, t: f32, k: usize) -> f32 {
     let size = 256usize;
-    let t = k as f32 / n.max(1) as f32; // 0..1
-    let mut v = vec![-1000.0f32; size * size];
-    for j in 0..size {
-        for i in 0..size {
+    {
+        {
             let x = (i as f32 / size as f32) * 2.0 - 1.0;
             let y = (j as f32 / size as f32) * 2.0 - 1.0;
             let scale = 1.0 - (t - 0.5).abs() * 0.5;
@@ -53,20 +51,57 @@ pub fn slice(k: usize, n: usize) -> Frame {
             hsh = hsh.wrapping_mul(0x2C1B_3C6D);
             hsh ^= hsh >> 12;
             let noise = ((hsh % 1000) as f32 / 1000.0 - 0.5) * 6.0;
-            v[j * size + i] = val + if val > -900.0 { noise } else { 0.0 };
+            val + if val > -900.0 { noise } else { 0.0 }
         }
     }
+}
+
+/// Values in Hounsfield-like units; slice `k` of `n` changes the inner structures a little.
+pub fn slice(k: usize, n: usize) -> Frame {
+    let size = 256usize;
+    let t = k as f32 / n.max(1) as f32; // 0..1
+    let mut v = vec![-1000.0f32; size * size];
+    for j in 0..size {
+        for i in 0..size {
+            v[j * size + i] = value(i, j, t, k);
+        }
+    }
+    frame(v, size, size)
+}
+
+/// Coronal test slices of the same phantom (axial slices 5 mm apart, 0.9 mm pixels): slice `c`
+/// is axial row `4c`; rows go from the top slice down, 0.9 mm apart.
+pub const COR_SLICES: usize = 64;
+pub fn coronal_rows(n: usize) -> usize {
+    (((n - 1) as f64 * 5.0) / 0.9).floor() as usize + 1
+}
+pub fn coronal(c: usize, n: usize) -> Frame {
+    let size = 256usize;
+    let rows = coronal_rows(n);
+    let j = (c * 4).min(size - 1);
+    let mut v = vec![-1000.0f32; size * rows];
+    for r in 0..rows {
+        let z = (n - 1) as f32 * 5.0 - r as f32 * 0.9;
+        let kf = z / 5.0;
+        for i in 0..size {
+            v[r * size + i] = value(i, j, kf / n as f32, kf.round() as usize);
+        }
+    }
+    frame(v, size, rows)
+}
+
+fn frame(v: Vec<f32>, w: usize, h: usize) -> Frame {
     let (mut min, mut max) = (f32::MAX, f32::MIN);
     for &x in &v {
         min = min.min(x);
         max = max.max(x);
     }
-    Frame { width: size as u32, height: size as u32, pixels: Pixels::Mono(v), min, max, partial: false }
+    Frame { width: w as u32, height: h as u32, pixels: Pixels::Mono(v), min, max, partial: false }
 }
 
 pub fn image(k: usize, n: usize) -> Image {
     Image {
-        frames: vec![slice(k, n)],
+        frames: vec![if k >= 1000 { coronal(k - 1000, n) } else { slice(k, n) }],
         monochrome1: false,
         is_color: false,
         window: Some((40.0, 120.0)),

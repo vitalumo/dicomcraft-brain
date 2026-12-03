@@ -1,4 +1,4 @@
-//! CT Brain tab (analysis module): brain volume, ventricles / Evans index, midline shift,
+﻿//! CT Brain tab (analysis module): brain volume, ventricles / Evans index, midline shift,
 //! hydrocephalus vs. atrophy reading, acute hemorrhage candidates with voxel volume and ABC/2,
 //! compared live with literature reference values built into the program (graphs work offline).
 //! Rules are in `crate::brain` and `crate::bleed`; this file runs them over the series in the
@@ -131,7 +131,7 @@ impl BrainState {
     }
 }
 
-fn settings_sig(s: &Settings) -> u64 {
+pub(super) fn settings_sig(s: &Settings) -> u64 {
     let mut hs = std::collections::hash_map::DefaultHasher::new();
     s.sig().hash(&mut hs);
     hs.finish()
@@ -157,7 +157,6 @@ impl ViewerApp {
         ((ant.0 * ant.0 + ant.1 * ant.1).sqrt() > 0.5 && (left.0 * left.0 + left.1 * left.1).sqrt() > 0.5).then_some(Orient { ant, left })
     }
 
-    /// The analysis of one image (cached), or a message.
     /// Settings plus every inner-skull outline drawn on the series of pane `vi`: a new outline
     /// starts the analysis again.
     fn brain_run_sig(&self, vi: usize) -> u64 {
@@ -233,6 +232,7 @@ impl ViewerApp {
         Some(out)
     }
 
+    /// The analysis of one image (cached), or a message.
     pub(super) fn brain_slice(&self, key: &AKey, geom: Option<Geom>, closing: Closing) -> Result<Rc<SliceResult>, String> {
         let sig = {
             let mut hs = std::collections::hash_map::DefaultHasher::new();

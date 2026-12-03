@@ -82,7 +82,7 @@ impl Vol {
         self.have[z] = true;
     }
 
-    fn idx(&self, x: usize, y: usize, z: usize) -> usize {
+    pub fn idx(&self, x: usize, y: usize, z: usize) -> usize {
         (z * self.h + y) * self.w + x
     }
 }

@@ -1,4 +1,4 @@
-//! "인지기능 관련 소견" view of the CT Brain panel: one card per finding related to cognitive
+﻿//! "인지기능 관련 소견" view of the CT Brain panel: one card per finding related to cognitive
 //! decline (traffic light + the number behind it + the rule), the coronal reformat with the
 //! callosal angle, the CSF-by-height profile (DESH), MTA visual rating and test scores typed in.
 //! CT cannot diagnose dementia or its cause: the view says so and judges nothing it has no
@@ -25,6 +25,11 @@ pub(super) struct CogState {
     auto_t: Option<(u64, Option<f64>)>,
     cor: Option<(u64, Rc<Coronal>, Option<CallosalAngle>)>,
     tex: Option<(u64, egui::TextureHandle)>,
+    /// source of the coronal image, and the chosen slice of a coronal series (None = automatic)
+    pub src: CorSrc,
+    pub cor_slice: Option<usize>,
+    /// native coronal: (key, image, angle, how classified) or a message
+    native: Option<(u64, Result<(Rc<Coronal>, Option<CallosalAngle>, &'static str), String>)>,
 }
 
 struct Card {
@@ -53,15 +58,18 @@ impl ViewerApp {
             (&run.uid, run.sig, run.slices.len()).hash(&mut hs);
             hs.finish()
         };
-        // series axes: the Evans slice, else the middle measured slice
-        let axes = t
+        // series axes: the Evans slice, else the middle measured slice (with its index in the run)
+        let axes_k: Option<(brain::Axes, usize)> = t
             .evans
             .as_ref()
-            .and_then(|(_, k, _)| run.slices.get(*k).and_then(|s| s.axes))
+            .and_then(|(_, k, _)| run.slices.get(*k).and_then(|s| s.axes).map(|a| (a, *k)))
             .or_else(|| {
-                let closed: Vec<&brain::SliceSummary> = run.slices.iter().filter(|s| s.closed && s.axes.is_some()).collect();
-                closed.get(closed.len() / 2).and_then(|s| s.axes)
+                let closed: Vec<usize> = (0..run.slices.len()).filter(|k| run.slices[*k].closed && run.slices[*k].axes.is_some()).collect();
+                closed.get(closed.len() / 2).and_then(|k| run.slices[*k].axes.map(|a| (a, *k)))
             });
+        let axes = axes_k.map(|a| a.0);
+        let run_uid = run.uid.clone();
+        let ax_frame = axes_k.and_then(|(a, k)| run.slices.get(k).and_then(|s| self.cog_ax_frame(&run.uid, k, s.stack_index, a)));
         let vol = run.vol.clone();
         let run_title = run.title.clone();
         let n_slices = run.slices.len();
@@ -86,6 +94,59 @@ impl ViewerApp {
                 cor = Some(c.clone());
                 ca = a.clone();
             }
+        }
+        // --- native coronal series (chosen, or the first of the study when automatic)
+        let cands = self.cog_coronal_series(&run_uid);
+        let chosen: Option<&CorSeries> = match &self.brain.cog.src {
+            CorSrc::Mpr => None,
+            CorSrc::Auto => cands.first(),
+            CorSrc::Series(u) => cands.iter().find(|c| &c.uid == u),
+        };
+        let mut native_info: Option<(String, usize, usize, usize, f64)> = None; // label, slice, auto slice, n, t of auto
+        if let (Some(cs), Some(f)) = (chosen, ax_frame) {
+            // automatic slice: the plane nearest the ventricle centre (the MPR's automatic position)
+            let target = {
+                let ta = t_auto.unwrap_or(0.0);
+                [f.c[0] + f.ant[0] * ta, f.c[1] + f.ant[1] * ta, f.c[2] + f.ant[2] * ta]
+            };
+            let n = cs.slices[0].1.normal();
+            let auto_i = (0..cs.slices.len())
+                .min_by(|a, b| {
+                    let d = |i: usize| (dot(target, n) - dot(cs.slices[i].1.to_patient(0.0, 0.0), n)).abs();
+                    d(*a).partial_cmp(&d(*b)).unwrap_or(std::cmp::Ordering::Equal)
+                })
+                .unwrap_or(0);
+            let i = self.brain.cog.cor_slice.unwrap_or(auto_i).min(cs.slices.len() - 1);
+            let (key, g) = cs.slices[i].clone();
+            let nkey = {
+                let mut hs = std::collections::hash_map::DefaultHasher::new();
+                (run_key, &cs.uid, i, super::brain::settings_sig(&self.brain.st)).hash(&mut hs);
+                for a in self.annots.list(&key).iter().filter(|a| a.tag.role == Role::Skull) {
+                    a.id.hash(&mut hs);
+                }
+                hs.finish()
+            };
+            let stale = match &self.brain.cog.native {
+                Some((k, r)) => *k != nkey || matches!(r, Err(e) if e.starts_with("불러오는")),
+                None => true,
+            };
+            if stale {
+                let r = self.cog_native_coronal(&key, g, &f, vol.as_deref()).map(|(c, how)| {
+                    let a = cog::callosal_angle(&c);
+                    (Rc::new(c), a, how)
+                });
+                if matches!(&r, Err(e) if e.starts_with("불러오는")) {
+                    ui.ctx().request_repaint_after(std::time::Duration::from_millis(50));
+                }
+                self.brain.cog.native = Some((nkey, r));
+            }
+            cor = None;
+            ca = None;
+            if let Some((_, Ok((c, a, _)))) = &self.brain.cog.native {
+                cor = Some(c.clone());
+                ca = a.clone();
+            }
+            native_info = Some((cs.label.clone(), i, auto_i, cs.slices.len(), 0.0));
         }
         let profile = vol.as_ref().map(|v| cog::csf_profile(v)).unwrap_or_default();
         let conv = cog::band_mean(&profile, 0.8, 1.0);
@@ -219,7 +280,72 @@ impl ViewerApp {
 
         // --- coronal view
         ui.add_space(6.0);
-        egui::CollapsingHeader::new(RichText::new("관상면 재구성 (MPR) · 뇌량각").strong()).default_open(true).show(ui, |ui| {
+        egui::CollapsingHeader::new(RichText::new("관상면 · 뇌량각").strong()).default_open(true).show(ui, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                ui.label("관상면 출처");
+                let cur = match &self.brain.cog.src {
+                    CorSrc::Auto => match cands.first() {
+                        Some(c) => format!("자동: {}", c.label),
+                        None => "자동: 축상 재구성 (관상 시리즈 없음)".into(),
+                    },
+                    CorSrc::Mpr => "축상에서 재구성 (MPR)".into(),
+                    CorSrc::Series(u) => cands.iter().find(|c| &c.uid == u).map(|c| c.label.clone()).unwrap_or("(시리즈 없음)".into()),
+                };
+                egui::ComboBox::from_id_salt("cog_cor_src").width(300.0).selected_text(cur).show_ui(ui, |ui| {
+                    let mut pick: Option<CorSrc> = None;
+                    if ui.selectable_label(self.brain.cog.src == CorSrc::Auto, "자동 (같은 검사의 관상 시리즈 우선)").clicked() {
+                        pick = Some(CorSrc::Auto);
+                    }
+                    if ui.selectable_label(self.brain.cog.src == CorSrc::Mpr, "축상에서 재구성 (MPR)").clicked() {
+                        pick = Some(CorSrc::Mpr);
+                    }
+                    for c in &cands {
+                        let v = CorSrc::Series(c.uid.clone());
+                        if ui.selectable_label(self.brain.cog.src == v, &c.label).clicked() {
+                            pick = Some(v);
+                        }
+                    }
+                    if let Some(v) = pick {
+                        self.brain.cog.src = v;
+                        self.brain.cog.cor_slice = None;
+                        self.brain.cog.native = None;
+                    }
+                })
+                .response
+                .on_hover_text("DICOM 방향 정보(Image Orientation)로 같은 검사의 관상면 CT 시리즈를 찾습니다. 원본 관상면이 재구성보다 정확합니다.");
+            });
+            if let Some((label, i, auto_i, n, _)) = &native_info {
+                let mut sel = *i;
+                ui.horizontal_wrapped(|ui| {
+                    if ui.add(egui::Slider::new(&mut sel, 0..=n - 1).text("슬라이스 (뒤 → 앞)")).changed() {
+                        self.brain.cog.cor_slice = Some(sel);
+                    }
+                    if ui.small_button("자동 위치").on_hover_text("뇌실 무게중심(후교련 근사)에 가장 가까운 관상 슬라이스").clicked() {
+                        self.brain.cog.cor_slice = None;
+                    }
+                    ui.checkbox(&mut self.brain.cog.tint, "뇌실·고랑 색");
+                });
+                let nat = self.brain.cog.native.as_ref().map(|(_, r)| r.clone());
+                match nat {
+                    Some(Ok((c, _, how))) => {
+                        self.cog_coronal_image(ui, &c, ca.as_ref(), run_key);
+                        ui.label(RichText::new(format!("원본 관상면 {label} — {}/{n}번째{} · 화소 {:.2} mm · 뇌실 판정: {how}", i + 1, if i == auto_i { " (자동)" } else { "" }, c.px)).small().weak());
+                    }
+                    Some(Err(e)) => {
+                        ui.label(RichText::new(format!("관상면을 읽지 못했습니다: {e}")).weak());
+                    }
+                    None => {}
+                }
+                if let Some(a) = &ca {
+                    ui.label(RichText::new(format!("뇌량각 {:.0}° = 180° − 우측 지붕 기울기 {:.0}° − 좌측 {:.0}°", a.deg, a.slopes.0, a.slopes.1)).small());
+                } else {
+                    ui.label(RichText::new("이 슬라이스에서 뇌량각을 재지 못했습니다 (양쪽 측뇌실 지붕이 보이는 슬라이스로 옮겨 보세요).").small().weak());
+                }
+                return;
+            }
+            if self.brain.cog.src != CorSrc::Mpr && ax_frame.is_none() && !cands.is_empty() {
+                ui.label(RichText::new("축상 영상 위치 정보가 없어 관상 시리즈와 맞출 수 없어 재구성을 씁니다.").small().weak());
+            }
             match (&cor, t_auto) {
                 (Some(c), _) => {
                     ui.horizontal_wrapped(|ui| {
@@ -343,7 +469,7 @@ impl ViewerApp {
     fn cog_coronal_image(&mut self, ui: &mut egui::Ui, c: &Coronal, ca: Option<&CallosalAngle>, run_key: u64) {
         let sig = {
             let mut hs = std::collections::hash_map::DefaultHasher::new();
-            (run_key, c.t.to_bits(), self.brain.cog.tint).hash(&mut hs);
+            (run_key, c.t.to_bits(), self.brain.cog.tint, c.w, c.h, c.u0.to_bits(), c.hu.get(c.hu.len() / 2).map(|v| v.to_bits())).hash(&mut hs);
             hs.finish()
         };
         if self.brain.cog.tex.as_ref().map(|t| t.0) != Some(sig) {
@@ -418,4 +544,189 @@ fn cog_profile_chart(ui: &mut egui::Ui, p: &[(f64, f64, f64)]) {
     pt.text(plot.left_bottom() + Vec2::new(-4.0, 0.0), Align2::RIGHT_BOTTOM, "아래", FontId::proportional(11.0), GREY);
     pt.text(plot.right_bottom() + Vec2::new(0.0, 3.0), Align2::RIGHT_TOP, format!("두개강 대비 비율 (최대 {:.0}%)", xmax * 100.0), FontId::proportional(11.0), GREY);
     pt.text(plot.left_bottom() + Vec2::new(4.0, 3.0), Align2::LEFT_TOP, "— 고랑(주황)  — 뇌실(파랑)", FontId::proportional(11.0), GREY);
+}
+
+/// Where the coronal image of the cognition view comes from.
+#[derive(Clone, PartialEq, Default, Debug)]
+pub(super) enum CorSrc {
+    /// a coronal series of the same study if there is one, else the reformat
+    #[default]
+    Auto,
+    Mpr,
+    Series(String),
+}
+
+/// A coronal CT series of the study: its slices sorted back → front.
+pub(super) struct CorSeries {
+    pub uid: String,
+    pub label: String,
+    pub slices: Vec<(AKey, Geom)>,
+}
+
+/// The axial frame of the run in patient space: cavity centre, anterior and left unit vectors,
+/// the Evans (or middle) slice's geometry and its index in the run.
+#[derive(Clone, Copy)]
+pub(super) struct AxFrame {
+    pub c: [f64; 3],
+    pub ant: [f64; 3],
+    pub g: Geom,
+    pub k: usize,
+}
+
+fn unit(a: [f64; 3]) -> [f64; 3] {
+    let l = dot(a, a).sqrt().max(1e-9);
+    [a[0] / l, a[1] / l, a[2] / l]
+}
+fn sub(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
+    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
+}
+
+impl ViewerApp {
+    /// Coronal CT series (plane normal within ~37° of anterior–posterior) of the study that holds
+    /// series `uid`; if that study has none, of the same patient.
+    pub(super) fn cog_coronal_series(&self, uid: &str) -> Vec<CorSeries> {
+        let mut out = Vec::new();
+        for p in &self.lib.patients {
+            let Some(si) = p.studies.iter().position(|s| s.series.iter().any(|r| r.uid == uid)) else { continue };
+            for pass in 0..2 {
+                for (k, st) in p.studies.iter().enumerate() {
+                    if (pass == 0) != (k == si) {
+                        continue;
+                    }
+                    for r in &st.series {
+                        if r.uid == uid || !(r.modality == "CT" || r.kind == MapKind::Ct) {
+                            continue;
+                        }
+                        let stack = r.stack();
+                        let geoms = r.stack_geoms();
+                        let Some(g0) = geoms.iter().flatten().copied().find(|g| g.normal()[1].abs() > 0.8) else { continue };
+                        let n = g0.normal();
+                        let mut sl: Vec<(AKey, Geom)> = stack.into_iter().zip(geoms).filter_map(|(k, g)| g.filter(|g| g.parallel_to(&g0) && g.rows == g0.rows && g.cols == g0.cols).map(|g| (k, g))).collect();
+                        // back → front: LPS +y is posterior
+                        sl.sort_by(|a, b| b.1.position_along([0.0, 1.0, 0.0]).partial_cmp(&a.1.position_along([0.0, 1.0, 0.0])).unwrap_or(std::cmp::Ordering::Equal));
+                        sl.dedup_by(|a, b| (a.1.position_along(n) - b.1.position_along(n)).abs() < 0.05);
+                        if sl.len() < 3 {
+                            continue;
+                        }
+                        let gap = (sl[0].1.position_along(n) - sl[sl.len() - 1].1.position_along(n)).abs() / (sl.len() - 1) as f64;
+                        let label = format!(
+                            "{}#{} {} ({}장, 화소 {:.2} mm, 간격 {:.1} mm)",
+                            if k == si { "" } else { "다른 검사 " },
+                            r.number.map(|n| n.to_string()).unwrap_or("-".into()),
+                            r.desc,
+                            sl.len(),
+                            g0.col_sp.min(g0.row_sp),
+                            gap
+                        );
+                        out.push(CorSeries { uid: r.uid.clone(), label, slices: sl });
+                    }
+                }
+                if !out.is_empty() {
+                    break;
+                }
+            }
+            break;
+        }
+        out
+    }
+
+    /// The run's axial frame in patient space, from the series geometry of slice `k`.
+    pub(super) fn cog_ax_frame(&self, uid: &str, k: usize, stack_index: usize, ax: brain::Axes) -> Option<AxFrame> {
+        let s = self.lib.patients.iter().flat_map(|p| &p.studies).flat_map(|s| &s.series).find(|s| s.uid == uid)?;
+        let g = s.stack_geoms().get(stack_index).copied().flatten()?;
+        let c = g.to_patient(ax.c.0 / g.col_sp, ax.c.1 / g.row_sp);
+        let ant = unit([g.row[0] * ax.ant.0 + g.col[0] * ax.ant.1, g.row[1] * ax.ant.0 + g.col[1] * ax.ant.1, g.row[2] * ax.ant.0 + g.col[2] * ax.ant.1]);
+        Some(AxFrame { c, ant, g, k })
+    }
+
+    /// One native coronal slice as a `Coronal`: square pixels, patient right on the left, head
+    /// up, u = 0 on the midline of the axial analysis. Classes: the slice's own analysis when its
+    /// skull ring is closed (or an outline is drawn on it); otherwise CSF of this slice inside the
+    /// ventricles of the axial volume (widened by one slice spacing).
+    pub(super) fn cog_native_coronal(&self, key: &AKey, g: Geom, f: &AxFrame, vol: Option<&cog::Vol>) -> Result<(Coronal, &'static str), String> {
+        let img = match self.dec.get(&key.0, true) {
+            Entry::Ready(img) if !img.frames.is_empty() => img,
+            Entry::Ready(_) => return Err("빈 영상".into()),
+            Entry::Loading => return Err("불러오는 중...".into()),
+            Entry::Failed(r) => return Err(r),
+        };
+        let fr = &img.frames[(key.1 as usize).min(img.frames.len() - 1)];
+        let Pixels::Mono(px) = &fr.pixels else { return Err("컬러 영상".into()) };
+        let (w0, h0) = (fr.width as usize, fr.height as usize);
+        let (sx, sy) = (g.col_sp, g.row_sp);
+        let own = self.brain_slice(key, Some(g), brain::Closing { close_mm: 0.0, expect: None }).ok().filter(|r| r.closed && r.w == w0 && r.h == h0 && r.class.iter().any(|c| *c == brain::BClass::Vent as u8));
+        let p = sx.min(sy).max(0.3);
+        let (w, h) = (((w0 as f64 * sx) / p).round() as usize, ((h0 as f64 * sy) / p).round() as usize);
+        let flipx = g.row[0] < 0.0;
+        let flipy = g.col[2] > 0.0;
+        let src = |col: usize, row: usize| -> (usize, usize) {
+            let x = (((col as f64 + 0.5) * p / sx) as usize).min(w0 - 1);
+            let y = (((row as f64 + 0.5) * p / sy) as usize).min(h0 - 1);
+            (if flipx { w0 - 1 - x } else { x }, if flipy { h0 - 1 - y } else { y })
+        };
+        let mut hu = vec![-1024.0f32; w * h];
+        let mut cls = vec![0u8; w * h];
+        for row in 0..h {
+            for col in 0..w {
+                let (x, y) = src(col, row);
+                hu[row * w + col] = px[y * w0 + x];
+                if let Some(r) = &own {
+                    cls[row * w + col] = r.class[y * w0 + x];
+                }
+            }
+        }
+        let how;
+        if own.is_some() {
+            how = "이 관상면 자체 분석";
+        } else {
+            how = "이 관상면 CSF × 축상 뇌실";
+            let v = vol.ok_or("볼륨 없음")?;
+            let n_ax = f.g.normal();
+            let n_head = if n_ax[2] >= 0.0 { n_ax } else { [-n_ax[0], -n_ax[1], -n_ax[2]] };
+            let ipp_k = f.g.to_patient(0.0, 0.0);
+            let mut ax_vent = vec![false; w * h];
+            let mut ax_in = vec![false; w * h];
+            for row in 0..h {
+                for col in 0..w {
+                    let (x, y) = src(col, row);
+                    let pt = g.to_patient(x as f64, y as f64);
+                    let (ix, iy) = f.g.to_pixel(pt);
+                    let zf = f.k as f64 + v.up * dot(sub(pt, ipp_k), n_head) / v.sz;
+                    let (xf, yf) = (ix * f.g.col_sp / v.sx - 0.5, iy * f.g.row_sp / v.sy - 0.5);
+                    if xf < -0.5 || yf < -0.5 || zf < -0.5 || xf > v.w as f64 - 0.5 || yf > v.h as f64 - 0.5 || zf > v.d as f64 - 0.5 {
+                        continue;
+                    }
+                    let (xn, yn, zn) = (xf.round().max(0.0) as usize, yf.round().max(0.0) as usize, zf.round().max(0.0) as usize);
+                    let (xn, yn, zn) = (xn.min(v.w - 1), yn.min(v.h - 1), zn.min(v.d - 1));
+                    if !v.have[zn] {
+                        continue;
+                    }
+                    let c = v.cls[v.idx(xn, yn, zn)];
+                    ax_vent[row * w + col] = c == brain::BClass::Vent as u8;
+                    ax_in[row * w + col] = c != brain::BClass::Outside as u8 && c != 0;
+                }
+            }
+            let near = crate::quant::distance_mm(&ax_vent, w, h, p, p);
+            let rad = v.sz.max(3.0) as f32;
+            let (lo, hi) = (self.brain.st.csf_lo as f32, self.brain.st.csf_hi as f32);
+            for i in 0..w * h {
+                let csf = hu[i] >= lo && hu[i] < hi;
+                cls[i] = if csf && near[i] <= rad {
+                    brain::BClass::Vent as u8
+                } else if csf && ax_in[i] {
+                    brain::BClass::Ext as u8
+                } else if ax_in[i] {
+                    brain::BClass::Brain as u8
+                } else {
+                    0
+                };
+            }
+        }
+        // midline: the axial cavity centre projected onto this slice
+        let (mx, _) = g.to_pixel(f.c);
+        let mxo = if flipx { w0 as f64 - 1.0 - mx } else { mx };
+        let xe = (mxo + 0.5) * sx / p;
+        let t = dot(sub(g.to_patient((w0 as f64 - 1.0) / 2.0, (h0 as f64 - 1.0) / 2.0), f.c), f.ant);
+        Ok((Coronal { w, h, px: p, t, hu, cls, u0: -xe * p }, how))
+    }
 }

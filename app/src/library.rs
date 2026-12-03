@@ -171,6 +171,40 @@ impl Library {
                 frame_of_ref: "demo".into(),
             })
             .collect();
+        // test only (DV_TEST_DEMO_COR): a coronal series of the same phantom
+        let mut extra = Vec::new();
+        if std::env::var("DV_TEST_DEMO_COR").is_ok() {
+            let rows = crate::phantom::coronal_rows(DEMO_SLICES) as u32;
+            let citems = (0..crate::phantom::COR_SLICES)
+                .map(|c| Item {
+                    key: ImgKey::Demo(1000 + c),
+                    frames: 1,
+                    instance: Some(c as i64 + 1),
+                    slice: None,
+                    geoms: vec![Geom {
+                        ipp: [-115.2, -115.2 + (c * 4) as f64 * 0.9, (DEMO_SLICES - 1) as f64 * 5.0],
+                        row: [1.0, 0.0, 0.0],
+                        col: [0.0, 0.0, -1.0],
+                        row_sp: 0.9,
+                        col_sp: 0.9,
+                        rows,
+                        cols: 256,
+                    }],
+                    frame_of_ref: "demo".into(),
+                })
+                .collect();
+            extra.push(Series {
+                uid: "demo-cor".into(),
+                number: Some(2),
+                desc: "예시 관상면 (시험용)".into(),
+                modality: "CT".into(),
+                kind: crate::quant::MapKind::Ct,
+                kind_auto: crate::quant::MapKind::Ct,
+                kind_reason: "예시 영상 (CT)".into(),
+                field_strength: None,
+                items: citems,
+            });
+        }
         self.patients.push(Patient {
             id: "DEMO".into(),
             name: "예시 환자 (연습용)".into(),
@@ -191,7 +225,10 @@ impl Library {
                     kind_reason: "예시 영상 (CT)".into(),
                     field_strength: None,
                     items,
-                }],
+                }]
+                .into_iter()
+                .chain(extra)
+                .collect(),
             }],
         });
     }

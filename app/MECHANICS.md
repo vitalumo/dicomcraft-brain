@@ -499,3 +499,20 @@ check, also on the built-in phantom. Rules in `src/vessel.rs` (4 tests), UI in `
   ellipse). For a slice with such an outline the analysis uses its HU with the outline burnt in
   as bone and outside set to air; outlines are part of the run signature, so drawing or deleting
   one re-runs the analysis.
+
+## Cognition view: native coronal series (round 22)
+
+* `cog_coronal_series`: CT series of the same study (else the same patient) whose plane normal is
+  within ~37° of anterior–posterior (|n·y| > 0.8, from Image Orientation), slices sorted back →
+  front. Source menu: automatic (first such series, else the reformat), the reformat (MPR), or
+  any listed series.
+* The run's axial frame in patient space (`cog_ax_frame`): cavity centre and anterior direction of
+  the Evans (or middle) slice through its DICOM geometry. Automatic slice = the coronal plane
+  nearest the ventricle centre (the MPR's automatic position); a slider picks any other.
+* `cog_native_coronal`: the slice resampled to square pixels, patient right on the left, head up,
+  u = 0 where the axial cavity centre projects. Ventricles: the slice's own CT Brain analysis if
+  its skull ring is closed (or a "두개 안쪽 경계" outline is drawn on it); otherwise CSF of this
+  slice within one slice spacing (≥ 3 mm) of the axial volume's ventricles. The callosal angle and
+  the MTA view then use this image.
+* Check: `DV_TEST_DEMO_COR=1` adds a coronal series of the demo phantom; with `--test-brain` and
+  `DV_TEST_BRAIN_COG=1` the view picks it automatically.
