@@ -50,6 +50,8 @@ pub struct Header {
     pub manufacturer: String,
     pub field_strength: Option<f64>,
     pub echo_time: Option<f64>,
+    /// diffusion b-value of this image (s/mm²), from the standard or a vendor tag
+    pub b_value: Option<f64>,
     pub rows: u32,
     pub cols: u32,
     pub transfer_syntax: String,
@@ -312,6 +314,22 @@ fn get_f64(obj: &InMemDicomObject, tag: Tag) -> Option<f64> {
     get_f64s(obj, tag).into_iter().next()
 }
 
+/// Diffusion b-value: (0018,9087), else GE (0043,1039) first value (newer GE software adds
+/// 10^9), Siemens (0019,100C), Philips (2001,1003).
+fn b_value(o: &InMemDicomObject) -> Option<f64> {
+    let ok = |v: f64| (v.is_finite() && (0.0..=20_000.0).contains(&v)).then_some(v);
+    if let Some(v) = get_f64(o, tags::DIFFUSION_B_VALUE).and_then(ok) {
+        return Some(v);
+    }
+    if let Some(v) = get_f64(o, Tag(0x0043, 0x1039)) {
+        let v = if v >= 1e9 { v - 1e9 } else if v >= 1e5 { v % 1e5 } else { v };
+        if let Some(v) = ok(v) {
+            return Some(v);
+        }
+    }
+    get_f64(o, Tag(0x0019, 0x100C)).and_then(ok).or_else(|| get_f64(o, Tag(0x2001, 0x1003)).and_then(ok))
+}
+
 fn get_int(obj: &InMemDicomObject, tag: Tag) -> Option<i64> {
     let e = obj.element_opt(tag).ok().flatten()?;
     if let Ok(v) = e.to_int::<i64>() {
@@ -389,6 +407,7 @@ pub fn read_header(path: &Path) -> LoadResult<Header> {
         manufacturer: get_str(o, tags::MANUFACTURER).unwrap_or_default(),
         field_strength: get_f64(o, tags::MAGNETIC_FIELD_STRENGTH),
         echo_time: get_f64(o, tags::ECHO_TIME),
+        b_value: b_value(o),
         rows,
         cols,
         transfer_syntax: ts,

@@ -4,6 +4,7 @@
 
 use super::*;
 use crate::hematoma::Class;
+use crate::infarct::Verdict;
 use egui::{PopupCloseBehavior, Ui};
 
 pub(super) const ACCENT: Color32 = Color32::from_rgb(64, 140, 230);
@@ -31,6 +32,8 @@ pub(super) enum RibbonTab {
     Cta,
     /// vertebral compression fractures on CT
     Fracture,
+    /// acute infarct on diffusion MRI (DWI + ADC)
+    Infarct,
 }
 
 impl RibbonTab {
@@ -46,6 +49,7 @@ impl RibbonTab {
             RibbonTab::Brain => "CT Brain",
             RibbonTab::Cta => "CTA",
             RibbonTab::Fracture => "Fracture",
+            RibbonTab::Infarct => "Infarct (DWI)",
             RibbonTab::View => "보기",
         }
     }
@@ -53,10 +57,10 @@ impl RibbonTab {
         self as u8
     }
     pub fn from_u8(v: u8) -> RibbonTab {
-        [RibbonTab::Home, RibbonTab::Measure, RibbonTab::Muscle, RibbonTab::Hematoma, RibbonTab::Tissue, RibbonTab::View, RibbonTab::Multi, RibbonTab::Xray, RibbonTab::Brain, RibbonTab::Cta, RibbonTab::Fracture].get(v as usize).copied().unwrap_or(RibbonTab::Home)
+        [RibbonTab::Home, RibbonTab::Measure, RibbonTab::Muscle, RibbonTab::Hematoma, RibbonTab::Tissue, RibbonTab::View, RibbonTab::Multi, RibbonTab::Xray, RibbonTab::Brain, RibbonTab::Cta, RibbonTab::Fracture, RibbonTab::Infarct].get(v as usize).copied().unwrap_or(RibbonTab::Home)
     }
     fn is_analysis(self) -> bool {
-        matches!(self, RibbonTab::Muscle | RibbonTab::Hematoma | RibbonTab::Tissue | RibbonTab::Multi | RibbonTab::Xray | RibbonTab::Brain | RibbonTab::Cta | RibbonTab::Fracture)
+        matches!(self, RibbonTab::Muscle | RibbonTab::Hematoma | RibbonTab::Tissue | RibbonTab::Multi | RibbonTab::Xray | RibbonTab::Brain | RibbonTab::Cta | RibbonTab::Fracture | RibbonTab::Infarct)
     }
 }
 
@@ -70,6 +74,7 @@ pub(super) enum PanelCtx {
     Brain,
     Cta,
     Fracture,
+    Infarct,
 }
 
 // ------------------------------------------------------------------------------------------
@@ -231,7 +236,7 @@ impl ViewerApp {
                 self.file_menu(ui, ctx);
             });
             ui.add_space(6.0);
-            let tabs: Vec<RibbonTab> = [RibbonTab::Home, RibbonTab::Measure, RibbonTab::Muscle, RibbonTab::Multi, RibbonTab::Hematoma, RibbonTab::Tissue, RibbonTab::Brain, RibbonTab::Cta, RibbonTab::Fracture, RibbonTab::Xray, RibbonTab::View]
+            let tabs: Vec<RibbonTab> = [RibbonTab::Home, RibbonTab::Measure, RibbonTab::Muscle, RibbonTab::Multi, RibbonTab::Hematoma, RibbonTab::Tissue, RibbonTab::Brain, RibbonTab::Infarct, RibbonTab::Cta, RibbonTab::Fracture, RibbonTab::Xray, RibbonTab::View]
                 .into_iter()
                 .filter(|t| !t.is_analysis() || self.analysis())
                 .collect();
@@ -242,6 +247,7 @@ impl ViewerApp {
                     RibbonTab::Hematoma => r.on_hover_text("T1·T2로 출혈 시기를 픽셀마다 판정해 색으로 표시"),
                     RibbonTab::Fracture => r.on_hover_text("CT 척추 압박골절: 척추체 앞·가운데·뒤 높이를 자동으로 재어 Genant 등급으로 표시"),
                     RibbonTab::Cta => r.on_hover_text("CT 혈관조영: 머리·목·몸통·다리 어디든 ROI로 잘라 MIP/3D로 보고, 혈관 단면 지름·협착을 잽니다"),
+                    RibbonTab::Infarct => r.on_hover_text("뇌 MRI 확산 강조 영상(DWI)과 ADC로 급성 경색(확산 제한)을 자동으로 찾고, 누른 위치가 경색인지 판정"),
                     RibbonTab::Brain => r.on_hover_text("머리 CT: 뇌 부피·BPF, 뇌실(Evans index 자동), 수두증·위축을 문헌 기준과 비교"),
                     RibbonTab::Xray => r.on_hover_text("서서 찍은 AP·Lateral X-ray: 골두·척추체 측정, 골반 지표, 3D 모형"),
                     RibbonTab::Multi => r.on_hover_text("PDFF·R2*·T1·T2를 함께 써서 근육·지방·부종·뼈를 자동 분류하고 ROI 초안을 만듭니다"),
@@ -292,6 +298,7 @@ impl ViewerApp {
                         RibbonTab::Brain => self.ribbon_brain(ui),
                         RibbonTab::Cta => self.ribbon_cta(ui),
                         RibbonTab::Fracture => self.ribbon_fracture(ui),
+                        RibbonTab::Infarct => self.ribbon_infarct(ui),
                         RibbonTab::View => self.ribbon_view(ui),
                     }
                 });
@@ -319,6 +326,20 @@ impl ViewerApp {
                 self.show_tissue = false;
                 self.hema_overlay = false;
                 self.multi_overlay = false;
+            }
+            RibbonTab::Infarct => {
+                self.panel_ctx = PanelCtx::Infarct;
+                self.infarct.show = true;
+                self.infarct.overlay = true;
+                self.show_tissue = false;
+                self.hema_overlay = false;
+                self.multi_overlay = false;
+                if self.infarct.dwi.is_none() {
+                    self.infarct_autopick();
+                }
+                if self.infarct.run.is_none() && !self.infarct.busy() && self.infarct.dwi.is_some() {
+                    self.infarct_start();
+                }
             }
             RibbonTab::Cta => {
                 self.panel_ctx = PanelCtx::Cta;
@@ -1099,6 +1120,172 @@ impl ViewerApp {
         group(ui, "다른 골절", |ui| {
             column(ui, |ui| {
                 ui.label(RichText::new("좌우 대칭 비교 · 피질 끊김\n· 템플릿 정합: 다음 단계").small().weak());
+            });
+        });
+    }
+
+    // --------------------------------------------------------------------------------------
+    // Infarct (DWI + ADC)
+    // --------------------------------------------------------------------------------------
+    fn ribbon_infarct(&mut self, ui: &mut Ui) {
+        let list = self.infarct_series_list();
+        group(ui, "영상 지정", |ui| {
+            for which in 0..3usize {
+                let (icon, label, title) = match which {
+                    0 => ("DWI", "DWI ▾", "확산 강조 영상 (b ≥ 500, b0 함께 있어도 됨)"),
+                    1 => ("ADC", "ADC ▾", "ADC 맵"),
+                    _ => ("FL", "FLAIR ▾", "축상 FLAIR (DWI–FLAIR 불일치, 선택)"),
+                };
+                let cur = match which {
+                    0 => self.infarct.dwi.clone(),
+                    1 => self.infarct.adc.clone(),
+                    _ => self.infarct.flair.clone(),
+                };
+                let on = match which {
+                    1 => cur.is_some() && !self.infarct.adc_compute,
+                    2 => cur.is_some() && self.infarct.use_flair,
+                    _ => cur.is_some(),
+                };
+                let tip = match which {
+                    1 if self.infarct.adc_compute || cur.is_none() => "b0·고 b값에서 계산".to_string(),
+                    2 if !self.infarct.use_flair => "쓰지 않음".to_string(),
+                    _ => cur.as_deref().map(|u| self.series_label(u)).unwrap_or_else(|| "고르지 않음".into()),
+                };
+                let r = big(ui, icon, label, on, &format!("{title}: {tip}"));
+                // Some(None) = none / compute, Some(Some(uid)) = series
+                let mut pick: Option<Option<String>> = None;
+                let mut from_pane: Option<usize> = None;
+                dropdown(ui, &format!("inf{which}"), r, |ui| {
+                    ui.label(RichText::new(title).strong());
+                    let none_label = match which {
+                        0 => "고르지 않음",
+                        1 => "ADC 계산 (DWI의 b0·고 b값에서)",
+                        _ => "쓰지 않음",
+                    };
+                    let none_on = match which {
+                        1 => self.infarct.adc_compute || cur.is_none(),
+                        2 => !self.infarct.use_flair || cur.is_none(),
+                        _ => cur.is_none(),
+                    };
+                    if ui.selectable_label(none_on, none_label).clicked() {
+                        pick = Some(None);
+                    }
+                    ui.separator();
+                    ui.label(RichText::new("창에 띄운 영상").small().weak());
+                    for vi in 0..(self.rows * self.cols).min(self.views.len()) {
+                        if let Some(u) = &self.views[vi].series_uid {
+                            if ui.button(format!("창 {} — {}", vi + 1, self.series_label(u))).clicked() {
+                                from_pane = Some(vi);
+                            }
+                        }
+                    }
+                    ui.separator();
+                    ui.label(RichText::new("검사의 시리즈").small().weak());
+                    if list.is_empty() {
+                        ui.label("열린 MRI 검사가 없습니다");
+                    }
+                    for s in &list {
+                        let b = s.bvals.iter().flatten().fold(0.0f64, |a, x| a.max(*x));
+                        let t = if b >= 300.0 { format!("{}  (b{:.0})", s.desc, b) } else { s.desc.clone() };
+                        if ui.selectable_label(on && cur.as_deref() == Some(s.uid.as_str()), t).clicked() {
+                            pick = Some(Some(s.uid.clone()));
+                        }
+                    }
+                });
+                if let Some(vi) = from_pane {
+                    pick = Some(self.views[vi].series_uid.clone());
+                }
+                if let Some(u) = pick {
+                    match which {
+                        0 => self.infarct.dwi = u,
+                        1 => {
+                            self.infarct.adc_compute = u.is_none();
+                            if u.is_some() {
+                                self.infarct.adc = u;
+                            }
+                        }
+                        _ => {
+                            self.infarct.use_flair = u.is_some();
+                            if u.is_some() {
+                                self.infarct.flair = u;
+                            }
+                        }
+                    }
+                    self.infarct.how = "직접 지정".into();
+                    self.infarct.run = None;
+                    close_popup(ui);
+                }
+            }
+            column(ui, |ui| {
+                if small(ui, "★", "자동 인식", false, "검사에서 DWI·ADC·FLAIR를 이름·Image Type·b값·위치로 찾습니다").clicked() {
+                    self.infarct.adc_compute = false;
+                    self.infarct.use_flair = true;
+                    self.infarct_autopick();
+                    self.infarct.run = None;
+                }
+                if small(ui, "▦", "창에서 인식", false, "2×2 창에 띄운 영상 중 DWI·ADC를 머리글과 영상 내용으로 알아내 바로 분석합니다").clicked() {
+                    self.infarct.adc_compute = false;
+                    self.infarct_from_panes(true);
+                }
+                if small(ui, "⊞", "2×2 배치", false, "DWI | ADC / FLAIR | b0 를 같은 위치로 나란히").clicked() {
+                    self.infarct_layout();
+                }
+            });
+        });
+        group(ui, "분석", |ui| {
+            if big_ex(ui, "◉", "경색 분석\n실행", self.infarct.busy(), self.infarct.dwi.is_some() && !self.infarct.busy(), "지정한 DWI·ADC 전체를 읽어 확산 제한(급성 경색)을 찾고 병변마다 판정합니다").clicked() {
+                self.infarct_start();
+            }
+            if big(ui, "⌖", "위치 확인", self.infarct.probe_mode, "켜고 영상(DWI·ADC·FLAIR 어느 창이든)을 누르면 그 위치가 확산 제한인지 판정합니다").clicked() {
+                self.infarct.probe_mode = !self.infarct.probe_mode;
+                if self.infarct.probe_mode && self.infarct.run.is_none() && !self.infarct.busy() {
+                    self.infarct_start();
+                }
+            }
+            if big(ui, "📋", "결과 패널", self.infarct.show && self.panel_ctx == PanelCtx::Infarct, "병변 목록·점수·위치 확인 결과·방법").clicked() {
+                self.infarct.show = !(self.infarct.show && self.panel_ctx == PanelCtx::Infarct);
+                self.panel_ctx = PanelCtx::Infarct;
+            }
+        });
+        group(ui, "표시", |ui| {
+            column(ui, |ui| {
+                ui.checkbox(&mut self.infarct.overlay, "영상에 색 표시");
+                ui.add(egui::Slider::new(&mut self.infarct.alpha, 0.15..=1.0).text("진하기").show_value(false));
+            });
+            column(ui, |ui| {
+                ui.checkbox(&mut self.infarct.show_artifact, "인공물 가능성도");
+                ui.checkbox(&mut self.infarct.show_shine, "T2 shine-through");
+                ui.checkbox(&mut self.infarct.use_flair, "FLAIR 비교");
+            });
+        });
+        if let Some(run) = &self.infarct.run {
+            let nl = run.res.lesions.iter().filter(|l| l.verdict == Verdict::Likely).count();
+            let ns = run.res.lesions.iter().filter(|l| l.verdict == Verdict::Suspect).count();
+            group(ui, "요약", |ui| {
+                column(ui, |ui| {
+                    ui.label(RichText::new(if nl + ns == 0 { "확산 제한 병변 없음".to_string() } else { format!("가능성 높음 {nl} · 의심 {ns}") }).small().strong());
+                    ui.label(RichText::new(format!("ADC: {}", run.adc_src)).small().weak());
+                });
+            });
+        } else if let Some((a, b)) = self.infarct.progress() {
+            group(ui, "요약", |ui| {
+                column(ui, |ui| {
+                    ui.label(RichText::new(format!("읽는 중 {a}/{b}")).small());
+                });
+            });
+        }
+        group(ui, "색 범례", |ui| {
+            column(ui, |ui| {
+                for v in [Verdict::Likely, Verdict::Suspect] {
+                    let (r, g, b) = v.rgb();
+                    ui.label(RichText::new(format!("■ {}", v.ko())).small().color(Color32::from_rgb(r, g, b)));
+                }
+            });
+            column(ui, |ui| {
+                for v in [Verdict::Artifact, Verdict::Shine] {
+                    let (r, g, b) = v.rgb();
+                    ui.label(RichText::new(format!("■ {}", v.ko())).small().color(Color32::from_rgb(r, g, b)));
+                }
             });
         });
     }

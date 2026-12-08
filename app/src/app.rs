@@ -23,6 +23,7 @@ mod cogpanel;
 mod cta;
 mod fracture;
 mod hema;
+mod infarct;
 mod fatgrade;
 mod legend;
 mod multi;
@@ -421,6 +422,9 @@ pub struct ViewerApp {
     test_drag_start: Option<Pos2>,
     /// vertebral compression fractures on CT
     fracture: fracture::FractureState,
+    /// acute infarct on diffusion MRI
+    infarct: infarct::InfarctState,
+    pub test_infarct: bool,
     pub test_brain: bool,
     test_brain_manual: bool,
     /// NIfTI files whose saved annotations were already looked at
@@ -584,6 +588,8 @@ impl ViewerApp {
             test_drag_step: 0,
             test_drag_start: None,
             fracture: fracture::FractureState::default(),
+            infarct: infarct::InfarctState::default(),
+            test_infarct: false,
             test_brain: false,
             test_brain_manual: false,
             nii_seen: Default::default(),
@@ -607,6 +613,7 @@ impl ViewerApp {
                     RibbonTab::Brain => app.panel_ctx = PanelCtx::Brain,
                     RibbonTab::Cta => app.panel_ctx = PanelCtx::Cta,
                     RibbonTab::Fracture => app.panel_ctx = PanelCtx::Fracture,
+                    RibbonTab::Infarct => app.panel_ctx = PanelCtx::Infarct,
                     RibbonTab::Xray => {
                         app.panel_ctx = PanelCtx::Xray;
                         app.xr.show = true;
@@ -809,7 +816,7 @@ impl ViewerApp {
                         continue;
                     }
                     let cur = v.geoms.get(v.index).copied().flatten();
-                    if let Some(i) = sync_target(&sg, cur.as_ref(), &v.geoms) {
+                    if let Some(i) = sync_target_from(&sg, cur.as_ref(), Some(v.index), &v.geoms) {
                         v.index = i;
                     }
                 }
@@ -1591,6 +1598,9 @@ impl ViewerApp {
         if self.fracture_overlay_on(vi) {
             self.draw_fracture_overlay(ui, vi, rect);
         }
+        if self.infarct_overlay_on(vi) {
+            self.draw_infarct_overlay(ui, vi, rect);
+        }
         if tissue_on {
             self.draw_tissue_overlay(ui, vi, rect);
         }
@@ -1714,7 +1724,13 @@ impl ViewerApp {
                 self.views[vi].last_drag_img = None;
             }
         }
-        if !erasing && (resp.clicked_by(PointerButton::Primary) || resp.secondary_clicked()) {
+        let infarct_click = self.infarct.probe_mode && self.ribbon_tab == RibbonTab::Infarct && self.analysis() && resp.clicked_by(PointerButton::Primary);
+        if infarct_click {
+            if let Some(p) = ptr_img {
+                self.infarct_probe_at(vi, p);
+            }
+        }
+        if !infarct_click && !erasing && (resp.clicked_by(PointerButton::Primary) || resp.secondary_clicked()) {
             if let Some(p) = ptr_img {
                 let primary_click = resp.clicked_by(PointerButton::Primary);
                 if primary_click && angle_pending {
@@ -4250,16 +4266,22 @@ fn pdff_heat(v: f64) -> Color32 {
 /// another direction (Siemens MPR series carry a reference image); without the second condition
 /// scrolling a sagittal pane would make an axial pane jump to that one image.
 fn sync_target(src: &Geom, current: Option<&Geom>, geoms: &[Option<Geom>]) -> Option<usize> {
+    sync_target_from(src, current, None, geoms)
+}
+
+/// As `sync_target`; with several images at the same position (b0 / b1000 or echoes of one
+/// series) the one nearest the current index wins, so a pane stays on its own b-value / echo.
+fn sync_target_from(src: &Geom, current: Option<&Geom>, cur_index: Option<usize>, geoms: &[Option<Geom>]) -> Option<usize> {
     if !current?.parallel_to(src) {
         return None;
     }
     let n = src.normal();
     let target = src.position_along(n);
-    geoms
-        .iter()
-        .enumerate()
-        .filter_map(|(i, g)| g.filter(|g| g.parallel_to(src)).map(|g| (i, (g.position_along(n) - target).abs())))
-        .min_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal))
+    let cand: Vec<(usize, f64)> = geoms.iter().enumerate().filter_map(|(i, g)| g.filter(|g| g.parallel_to(src)).map(|g| (i, (g.position_along(n) - target).abs()))).collect();
+    let best = cand.iter().map(|c| c.1).fold(f64::INFINITY, f64::min);
+    cand.into_iter()
+        .filter(|c| c.1 <= best + 0.05)
+        .min_by_key(|c| cur_index.map(|k| c.0.abs_diff(k)).unwrap_or(c.0))
         .map(|x| x.0)
 }
 
@@ -4523,7 +4545,7 @@ impl eframe::App for ViewerApp {
         if let Some(path) = self.screenshot.clone() {
             ctx.request_repaint();
             // wait for folders given on the command line to be read and shown
-            let busy = self.lib.scanning > 0 || !self.pick.is_empty() || self.test_roi || self.test_bone || self.test_hema || self.test_auto || self.test_multi > 0 || self.auto_job.is_some() || self.test_3d || self.vol3d.busy() || self.test_xr || self.xr.pick_pending || self.test_vr || self.volren.busy() || self.test_brain || self.brain.busy() || self.test_brain_manual || self.fracture.busy();
+            let busy = self.lib.scanning > 0 || !self.pick.is_empty() || self.test_roi || self.test_bone || self.test_hema || self.test_auto || self.test_multi > 0 || self.auto_job.is_some() || self.test_3d || self.vol3d.busy() || self.test_xr || self.xr.pick_pending || self.test_vr || self.volren.busy() || self.test_brain || self.brain.busy() || self.test_brain_manual || self.fracture.busy() || self.test_infarct || self.infarct.busy();
             if busy {
                 self.shot_ready_at = self.frame_count + 90;
             }
@@ -4634,6 +4656,7 @@ impl eframe::App for ViewerApp {
         self.brain_keep_fresh();
         self.brain_step(ctx);
         self.fracture_step(ctx);
+        self.infarct_step(ctx);
         if self.test_brain_manual && self.brain.run.is_some() && !self.brain.busy() {
             self.test_brain_manual = false;
             self.brain_goto_evans();
@@ -4712,6 +4735,30 @@ impl eframe::App for ViewerApp {
                 }
                 self.test_brain_manual = std::env::var("DV_TEST_BRAIN_MANUAL").is_ok();
             }
+        }
+        if self.test_infarct && self.pick.is_empty() && self.lib.scanning == 0 && self.views[self.active].current().is_some() {
+            self.test_infarct = false;
+            if std::env::var("DV_TEST_INFARCT_PANES").is_ok() {
+                // recognise from what the panes show (layout and series given with --layout / --pick)
+                self.ribbon_tab = RibbonTab::Infarct;
+                self.panel_ctx = PanelCtx::Infarct;
+                self.infarct.show = true;
+                self.infarct_from_panes(true);
+            } else {
+                self.select_tab(RibbonTab::Infarct);
+                if std::env::var("DV_TEST_INFARCT_LAYOUT").is_ok() {
+                    self.infarct_layout();
+                }
+            }
+            self.infarct.test_probe = std::env::var("DV_TEST_INFARCT_PROBE").ok().and_then(|s| {
+                let v: Vec<usize> = s.split(',').filter_map(|x| x.trim().parse().ok()).collect();
+                (v.len() == 3).then(|| (v[0], v[1], v[2].saturating_sub(1)))
+            });
+            self.infarct.probe_mode = self.infarct.test_probe.is_some();
+        }
+        if let (Some(t), true) = (self.infarct.test_probe, self.infarct.run.is_some() && !self.infarct.busy()) {
+            self.infarct.test_probe = None;
+            self.infarct_test_probe(t.0, t.1, t.2);
         }
         if self.test_vr && self.pick.is_empty() && self.lib.scanning == 0 && (!self.lib.has_demo() || std::env::var("DV_TEST_CTA").is_ok()) {
             let a = self.active;
@@ -4885,6 +4932,13 @@ impl eframe::App for ViewerApp {
                 });
             });
         }
+        if side && self.infarct.show && self.analysis() && self.panel_ctx == PanelCtx::Infarct {
+            egui::SidePanel::right("infarct").resizable(true).default_width(440.0).min_width(320.0).show(ctx, |ui| {
+                egui::ScrollArea::vertical().id_salt("infarct_scroll").auto_shrink([false, false]).show(ui, |ui| {
+                    self.infarct_panel(ui);
+                });
+            });
+        }
         if side && self.cta.show && self.analysis() && self.panel_ctx == PanelCtx::Cta {
             egui::SidePanel::right("cta").resizable(true).default_width(420.0).min_width(320.0).show(ctx, |ui| {
                 egui::ScrollArea::vertical().id_salt("cta_scroll").auto_shrink([false, false]).show(ui, |ui| {
@@ -4995,7 +5049,7 @@ impl eframe::App for ViewerApp {
         }
         // a background job started by a button this frame (3-D surface, whole-series auto-ROI)
         // must get its next frame even if the mouse does not move
-        if self.auto_job.is_some() || self.vol3d.busy() || self.brain.busy() || self.fracture.busy() {
+        if self.auto_job.is_some() || self.vol3d.busy() || self.brain.busy() || self.fracture.busy() || self.infarct.busy() {
             ctx.request_repaint();
         }
     }

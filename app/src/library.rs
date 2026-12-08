@@ -37,6 +37,8 @@ pub struct Item {
     /// plane geometry: one entry, or one per frame
     pub geoms: Vec<Geom>,
     pub frame_of_ref: String,
+    /// diffusion b-value (s/mm²) of the file, if stored
+    pub b_value: Option<f64>,
 }
 
 #[derive(Clone)]
@@ -73,6 +75,10 @@ impl Series {
             }
         }
         v
+    }
+    /// Diffusion b-value for every entry of `stack()`.
+    pub fn stack_bvals(&self) -> Vec<Option<f64>> {
+        self.items.iter().flat_map(|it| std::iter::repeat(it.b_value).take(it.frames.max(1) as usize)).collect()
     }
     pub fn frame_of_ref(&self) -> String {
         self.items.first().map(|i| i.frame_of_ref.clone()).unwrap_or_default()
@@ -169,6 +175,7 @@ impl Library {
                     cols: 256,
                 }],
                 frame_of_ref: "demo".into(),
+                b_value: None,
             })
             .collect();
         // test only (DV_TEST_DEMO_COR): a coronal series of the same phantom
@@ -191,6 +198,7 @@ impl Library {
                         cols: 256,
                     }],
                     frame_of_ref: "demo".into(),
+                    b_value: None,
                 })
                 .collect();
             extra.push(Series {
@@ -470,6 +478,7 @@ impl Library {
             slice: h.slice_location,
             geoms: h.geoms.clone(),
             frame_of_ref: h.frame_of_ref.clone(),
+            b_value: h.b_value,
         });
         self.dirty = true;
     }

@@ -579,3 +579,57 @@ check, also on the built-in phantom. Rules in `src/vessel.rs` (4 tests), UI in `
   atrophy, calcification), glioma limits on NCCT, periventricular low density (iNPH,
   transependymal oedema, small-vessel disease, GBM) — what NCCT HU can and cannot tell.
   Check: `DV_TEST_HU=1`, `DV_GO_BLEED=<n>` (jumps to bleed n, prints its rule), `DV_PREF_LOG=1`.
+
+## Infarct (DWI) tab: acute infarct from DWI + ADC (round 25)
+
+Data: brain MRI 00342473 (GE 3 T): Se 6 "Ax DWI ALL b1000" (58 images = 29 b1000 + 29 b0,
+interleaved by instance; b-value only in GE (0043,1039)), Se 650 "ADC (10^-6 mm?s)" (Image Type
+`DERIVED\PRIMARY\DIFFUSION\ADC`, same 256² grid), Se 3 AXL T2 FLAIR (1024², same planes).
+
+- b-value per image: (0018,9087), else GE (0043,1039) first value (−10^9 on newer software),
+  Siemens (0019,100C), Philips (2001,1003). Kept per file (`Item::b_value`, `Series::stack_bvals`).
+- Series choice (`infarct::pick`): DWI by name (dwi/diff/trace/b1000…) and b ≥ 500, axial,
+  +3 when an ADC shares its grid; ADC by Image Type / name / map kind (eADC, exp, FA excluded);
+  FLAIR axial, parallel to the DWI, pre-contrast preferred. Ribbon: DWI ▾ / ADC ▾ / FLAIR ▾ (pane
+  series, study series, "ADC 계산" = ln(S0/Sb)/b from the DWI's own b0).
+- 창에서 인식 (2×2): series in the panes, headers first; else image content of a middle
+  high-b image: CSF/median ratio (DWI b1000 1.21, ADC 2.97, T2 2.6, FLAIR 1.5, T1 1.1–1.3 on
+  this study). A CSF-dark + CSF-bright (ADC units) pair on the same grid is DWI + ADC (a T1 is
+  CSF-dark too but has no partner). Check: `DV_TEST_INFARCT_PANES=1 DV_TEST_INFARCT_CONTENT_ONLY=1`
+  with `--layout 2x2 --pick …` (T1 decoy in pane 1 → DWI Se 6, ADC Se 650).
+- Without b-value tags: two images at a position → the brighter is b0 (b = 1000 assumed).
+- ADC / FLAIR / b0 are resampled onto the high-b planes (box average, ≤ half a slice spacing);
+  ADC units from the brain median (×1, ×1000, ×10^6 → ×10⁻⁶ mm²/s).
+- Brain mask: Otsu of the 3×3-smoothed slice, at least 0.4 × the volume Otsu (brain is the
+  brightest large tissue at b1000), × 0.55; 4-connected parts ≥ 8 % of the largest that are
+  ≥ 50 % parenchyma-range ADC (450–1250; temporal lobes and cerebellum kept, eyes / sinuses /
+  face not); holes filled; 2 mm rim removed; ≥ 15 cm² and ≥ 45 % parenchyma per slice; one blob:
+  from the largest slice outwards, stop at an empty slice or an area jump > 1.35× + 300 px
+  (face at the skull base, dark vertex slices). On 00342473: slices 6–25 of 29 analysed.
+- Reference per slice: median DWI and ADC of mask voxels with ADC 400–1300.
+- Symmetry axis: common tilt (±12°) from slices ≥ 60 % of the largest, centre per slice, by
+  mirror difference of the normalised DWI.
+- Voxels: seed DWI ≥ 1.5× and ADC < 620 (RAPID core, Purushotham 2015); grow DWI ≥ 1.25× and
+  ADC < max(700, 0.75 × reference); shine-through DWI ≥ 1.6× with ADC ≥ 0.95 × reference.
+  3-D 26-neighbour groups; a lesion needs ≥ 3 seeds and ≥ 5 voxels.
+- Score (100 − penalties): mean ADC ≥ 620 −15; rADC vs mirror ≥ 0.8 −25, ≥ 0.9 −55, none −10;
+  skull-base slice (< 55 % of the largest area) with > 40 % of voxels within 4 mm of the edge
+  −35, else > 60 % at the edge −15; mirror position also restricted (≥ 30 %) −20; b0 < 0.5×
+  −30; ≤ 8 voxels on one slice −15. ≥ 70 likely, 45–69 suspect, < 45 artefact (hidden unless
+  shown). FLAIR lesion / mirror < 1.15 = DWI–FLAIR mismatch (≤ 4.5 h possible; WAKE-UP is
+  visual, the number is estimated).
+- 위치 확인: a click on any parallel pane (DWI, ADC, FLAIR, T2) is mapped through patient
+  coordinates to the DWI grid; 3×3 means of DWI ratio, ADC, mirror ADC (5×5), b0, FLAIR give
+  restriction / shine-through / ADC-only / high ADC / normal / signal void / outside brain.
+- Overlay: lesion voxels drawn as quads through the geometry, so DWI, ADC (shown grey in
+  2×2 배치) and the 1024² FLAIR get the same outline.
+- Slice sync: with several images at one position (b0 / b1000, echoes) the one nearest the
+  current index is taken, so a b0 pane stays on b0.
+- Result on 00342473: no restricted lesion (the study's own DEEP:NEURO series: abnormality
+  0 %). Before the 3-D and parenchyma rules: 121 "lesions", all in the face / neck slices 1–4
+  and the dark vertex slice 26. Sensitivity on the real anatomy: synthetic lesions
+  (`DV_INFARCT_INJECT="x,y,z,r;…"`, DWI ×1.8, ADC ×0.5) at (170,140) z20 r3 → 0.30 mL, 100;
+  cerebellum (100,165) z7 r4 → 0.66 mL, 100; (150,150) z8 r4 at the 4th-ventricle edge → 65
+  (suspect). Command line: `--infarct-report <folder>` (`DV_PROBE=x,y,z`, `DV_INFARCT_PNG=<dir>`,
+  `DV_INFARCT_CONTENT=1`). App check: `--test-infarct` (`DV_TEST_INFARCT_LAYOUT=1`,
+  `DV_TEST_INFARCT_PROBE=x,y,z`).
