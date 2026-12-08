@@ -4265,6 +4265,7 @@ fn pdff_heat(v: f64) -> Color32 {
 /// image the pane is showing is itself parallel to `src`. A series can contain a stray image of
 /// another direction (Siemens MPR series carry a reference image); without the second condition
 /// scrolling a sagittal pane would make an axial pane jump to that one image.
+#[cfg(test)]
 fn sync_target(src: &Geom, current: Option<&Geom>, geoms: &[Option<Geom>]) -> Option<usize> {
     sync_target_from(src, current, None, geoms)
 }
