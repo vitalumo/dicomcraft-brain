@@ -78,7 +78,7 @@ impl Default for InfarctState {
             show: false,
             overlay: true,
             alpha: 0.55,
-            show_shine: false,
+            show_shine: true,
             show_artifact: false,
             dwi: None,
             adc: None,
@@ -119,6 +119,41 @@ fn shown(v: Verdict, st: &InfarctState) -> bool {
 fn col(v: Verdict) -> Color32 {
     let (r, g, b) = v.rgb();
     Color32::from_rgb(r, g, b)
+}
+
+fn rgb(c: (u8, u8, u8)) -> Color32 {
+    Color32::from_rgb(c.0, c.1, c.2)
+}
+
+/// ADC gauge: the coloured normal / abnormal ranges, a marker at `adc`, a white tick at this
+/// slice's normal parenchyma and a cyan tick at the opposite side. `full` adds the scale.
+fn adc_gauge(painter: &egui::Painter, r: Rect, adc: f32, slice_ref: Option<f32>, contra: Option<f32>, full: bool) {
+    let x_of = |v: f32| r.left() + (v.clamp(0.0, infarct::GAUGE_MAX) / infarct::GAUGE_MAX) * r.width();
+    painter.rect_filled(r.expand(1.5), 2.0, Color32::from_black_alpha(170));
+    for (a, b, _, c) in infarct::ADC_ZONES {
+        painter.rect_filled(Rect::from_min_max(Pos2::new(x_of(a), r.top()), Pos2::new(x_of(b), r.bottom())), 0.0, rgb(c));
+    }
+    if let Some(v) = slice_ref.filter(|v| *v > 0.0) {
+        let x = x_of(v);
+        painter.line_segment([Pos2::new(x, r.top() - 2.0), Pos2::new(x, r.bottom() + 2.0)], Stroke::new(1.5_f32, Color32::WHITE));
+    }
+    if let Some(v) = contra.filter(|v| *v > 0.0) {
+        let x = x_of(v);
+        painter.line_segment([Pos2::new(x, r.top() - 2.0), Pos2::new(x, r.bottom() + 2.0)], Stroke::new(1.5_f32, Color32::from_rgb(80, 230, 255)));
+    }
+    let x = x_of(adc);
+    let t = r.top() - 1.0;
+    let tri = vec![Pos2::new(x, t + 2.0), Pos2::new(x - 6.0, t - 8.0), Pos2::new(x + 6.0, t - 8.0)];
+    painter.add(egui::Shape::convex_polygon(tri, Color32::WHITE, Stroke::new(1.0_f32, Color32::BLACK)));
+    painter.line_segment([Pos2::new(x, r.top()), Pos2::new(x, r.bottom())], Stroke::new(2.0_f32, Color32::BLACK));
+    if full {
+        let font = egui::FontId::proportional(10.5);
+        for v in [infarct::ADC_CORE, 1100.0, 1400.0] {
+            painter.text(Pos2::new(x_of(v), r.bottom() + 2.0), Align2::CENTER_TOP, format!("{v:.0}"), font.clone(), Color32::from_rgb(190, 195, 205));
+        }
+        painter.text(Pos2::new(r.left(), r.bottom() + 2.0), Align2::LEFT_TOP, "0", font.clone(), Color32::from_rgb(190, 195, 205));
+        painter.text(Pos2::new(r.right(), r.bottom() + 2.0), Align2::RIGHT_TOP, format!("{:.0}+", infarct::GAUGE_MAX), font, Color32::from_rgb(190, 195, 205));
+    }
 }
 
 impl ViewerApp {
@@ -582,20 +617,34 @@ impl ViewerApp {
                 painter.line_segment([p + Vec2::new(5.0, 0.0), p + Vec2::new(15.0, 0.0)], Stroke::new(1.5_f32, c));
                 painter.line_segment([p - Vec2::new(0.0, 15.0), p - Vec2::new(0.0, 5.0)], Stroke::new(1.5_f32, c));
                 painter.line_segment([p + Vec2::new(0.0, 5.0), p + Vec2::new(0.0, 15.0)], Stroke::new(1.5_f32, c));
-                if self.views[vi].series_uid.as_deref() == Some(ph.uid.as_str()) {
+                let here = self.views[vi].series_uid.as_deref() == Some(ph.uid.as_str());
+                if here {
                     shadow_text(&painter, p + Vec2::new(14.0, 14.0), Align2::LEFT_TOP, &ph.p.verdict, 13.0, c);
+                }
+                // ADC gauge beside the marker, on every pane that shows it
+                if ph.p.adc > 0.0 {
+                    let gw = 150.0f32.min(rect.width() * 0.45);
+                    let mut top = p + Vec2::new(14.0, if here { 44.0 } else { 22.0 });
+                    top.x = top.x.min(rect.right() - gw - 8.0);
+                    top.y = top.y.min(rect.bottom() - 70.0);
+                    let gr = Rect::from_min_size(top, Vec2::new(gw, 8.0));
+                    adc_gauge(&painter, gr, ph.p.adc, Some(res.ref_adc[z]).filter(|v| *v > 0.0), ph.p.adc_contra, false);
+                    let (zl, zc) = infarct::adc_zone(ph.p.adc);
+                    shadow_text(&painter, gr.left_bottom() + Vec2::new(0.0, 3.0), Align2::LEFT_TOP, &format!("ADC {:.0} · {zl}", ph.p.adc), 11.5, rgb(zc));
                 }
             }
         }
         let nl = res.lesions.iter().filter(|l| l.verdict == Verdict::Likely).count();
         let ns = res.lesions.iter().filter(|l| l.verdict == Verdict::Suspect).count();
         let analysed = res.ref_dwi[z] > 0.0;
+        let nsh = res.lesions.iter().filter(|l| l.verdict == Verdict::Shine).count();
+        let shine_txt = if nsh > 0 { format!(" · DWI 고신호(shine-through) {nsh}") } else { String::new() };
         let head = if !analysed {
             format!("경색 분석 · 슬라이스 {}/{} — 분석에서 뺀 면 (두개저 아래·정수리 끝)", z + 1, res.n)
         } else if nl + ns == 0 {
-            format!("경색 분석 · 슬라이스 {}/{} — 시리즈 전체에 확산 제한 병변 없음", z + 1, res.n)
+            format!("경색 분석 · 슬라이스 {}/{} — 시리즈 전체에 확산 제한 병변 없음{shine_txt}", z + 1, res.n)
         } else {
-            format!("경색 분석 · 슬라이스 {}/{} — 가능성 높음 {nl} · 의심 {ns}", z + 1, res.n)
+            format!("경색 분석 · 슬라이스 {}/{} — 가능성 높음 {nl} · 의심 {ns}{shine_txt}", z + 1, res.n)
         };
         shadow_text(&painter, rect.left_bottom() + Vec2::new(8.0, -46.0), Align2::LEFT_BOTTOM, &head, 12.5, if nl > 0 { Color32::from_rgb(255, 110, 100) } else { Color32::from_rgb(150, 220, 160) });
         if self.infarct.probe_mode {
@@ -712,6 +761,7 @@ impl ViewerApp {
         // point check
         if let Some(ph) = &self.infarct.probe {
             let p = &ph.p;
+            let slice_ref = self.infarct.run.as_ref().and_then(|r| r.res.ref_adc.get(p.z).copied()).filter(|v| *v > 0.0);
             let c = match p.level {
                 1 => Color32::from_rgb(255, 80, 70),
                 2 => Color32::from_rgb(240, 220, 60),
@@ -731,6 +781,21 @@ impl ViewerApp {
                     p.b0_ratio.map(|b| format!("\nb0 {b:.2}배")).unwrap_or_default(),
                     p.rflair.map(|f| format!("\nFLAIR 반대편 대비 {f:.2}")).unwrap_or_default(),
                 )).small());
+                if p.adc > 0.0 {
+                    let (zl, zc) = infarct::adc_zone(p.adc);
+                    ui.add_space(10.0);
+                    let (gr, _) = ui.allocate_exact_size(Vec2::new(ui.available_width().min(320.0), 26.0), egui::Sense::hover());
+                    let bar = Rect::from_min_size(gr.min + Vec2::new(4.0, 2.0), Vec2::new(gr.width() - 8.0, 10.0));
+                    adc_gauge(ui.painter(), bar, p.adc, slice_ref, p.adc_contra, true);
+                    ui.label(RichText::new(format!("ADC {:.0} → {zl}", p.adc)).strong().color(rgb(zc)));
+                    ui.horizontal_wrapped(|ui| {
+                        ui.spacing_mut().item_spacing.x = 8.0;
+                        for (_, _, l, c) in infarct::ADC_ZONES {
+                            ui.label(RichText::new(format!("■ {l}")).small().color(rgb(c)));
+                        }
+                    });
+                    ui.label(RichText::new("▼ 누른 곳 · 흰 눈금 = 이 슬라이스 정상 실질 · 하늘색 눈금 = 반대편 (×10⁻⁶ mm²/s)").small().weak());
+                }
                 ui.label(RichText::new(&p.detail).small());
                 if let Some(l) = p.lesion {
                     ui.label(RichText::new(format!("→ 병변 #{} 안", l + 1)).small().strong());
@@ -757,6 +822,8 @@ impl ViewerApp {
         } else {
             (Color32::from_rgb(90, 200, 120), "확산 제한 병변 없음".to_string())
         };
+        let nsh = lesions.iter().filter(|l| l.verdict == Verdict::Shine).count();
+        let head = if nsh > 0 { format!("{head}\nDWI 고신호 · shine-through {nsh}곳 (확산 제한 아님)") } else { head };
         egui::Frame::none().fill(c.gamma_multiply(0.18)).stroke(Stroke::new(1.0_f32, c)).rounding(6.0).inner_margin(6.0).show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.label(RichText::new(&head).strong().size(15.0));
@@ -772,8 +839,9 @@ impl ViewerApp {
         }
         let mut goto: Option<(usize, usize)> = None;
         if !lesions.is_empty() {
+            ui.label(RichText::new("축상면 한 단면에서 가장 넓은 크기 순 (경색 의심·shine-through 함께)").small().weak());
             egui::Grid::new("inf_tab").striped(true).spacing([6.0, 2.0]).show(ui, |ui| {
-                for h in ["#", "판정", "점수", "mL", "위치", "ADC", "rADC", if flair_on { "FLAIR" } else { "" }] {
+                for h in ["#", "판정", "단면 mm²", "점수", "mL", "위치", "ADC", "rADC", if flair_on { "FLAIR" } else { "" }] {
                     ui.label(RichText::new(h).small().strong());
                 }
                 ui.end_row();
@@ -786,10 +854,11 @@ impl ViewerApp {
                         goto = Some((k, l.peak_z));
                     }
                     ui.label(RichText::new(l.verdict.ko()).small().color(col(l.verdict))).on_hover_text(if l.reasons.is_empty() { "감점 없음".to_string() } else { l.reasons.join("\n") });
+                    ui.label(RichText::new(format!("{:.0}", l.peak_area_mm2)).small()).on_hover_text(format!("슬라이스 {}에서 가장 넓음 (축상면 단면적, 이 값 순서로 나열)", l.peak_z + 1));
                     ui.label(RichText::new(if l.kind == Kind::Restricted { l.score.to_string() } else { "–".into() }).small());
                     ui.label(RichText::new(format!("{:.2}", l.vol_ml)).small());
                     ui.label(RichText::new(format!("{} · {}", self.infarct_side(l), if l.z0 == l.z1 { format!("{}", l.z0 + 1) } else { format!("{}–{}", l.z0 + 1, l.z1 + 1) })).small());
-                    ui.label(RichText::new(format!("{:.0}", l.adc_mean)).small()).on_hover_text(format!("평균 {:.0}, 하위 10% {:.0}, 반대편 {} ×10⁻⁶ mm²/s; DWI {:.2}배", l.adc_mean, l.adc_p10, l.adc_contra.map(|c| format!("{c:.0}")).unwrap_or("–".into()), l.rdwi));
+                    ui.label(RichText::new(format!("{:.0}", l.adc_mean)).small().color(rgb(infarct::adc_zone(l.adc_mean).1))).on_hover_text(format!("평균 {:.0}, 하위 10% {:.0}, 반대편 {} ×10⁻⁶ mm²/s; DWI {:.2}배", l.adc_mean, l.adc_p10, l.adc_contra.map(|c| format!("{c:.0}")).unwrap_or("–".into()), l.rdwi));
                     ui.label(RichText::new(l.radc.map(|r| format!("{r:.2}")).unwrap_or("–".into())).small());
                     if flair_on {
                         let t = l.rflair.map(|r| format!("{r:.2}{}", if l.kind == Kind::Restricted && r < infarct::RFLAIR_MISMATCH { " 불일치" } else { "" })).unwrap_or("–".into());
@@ -820,12 +889,13 @@ impl ViewerApp {
                 _ => run.adc_src.clone(),
             };
             let src = format!("ADC: {adc}{}", run.flair_uid.as_deref().map(|u| format!(" · FLAIR: {}", self.series_label(u))).unwrap_or_default());
-            let mut t = format!("{}\n급성 경색 DWI+ADC 자동 판정 (연구용)\n{}\n{}\n#\t판정\t점수\tmL\t위치\t슬라이스\tADC\trADC\trFLAIR\t감점\n", run.title, src, head);
+            let mut t = format!("{}\n급성 경색 DWI+ADC 자동 판정 (연구용)\n{}\n{}\n#\t판정\t단면mm²\t점수\tmL\t위치\t슬라이스\tADC\trADC\trFLAIR\t감점\n", run.title, src, head);
             for (k, l) in lesions.iter().enumerate() {
                 t += &format!(
-                    "{}\t{}\t{}\t{:.2}\t{}\t{}–{}\t{:.0}\t{}\t{}\t{}\n",
+                    "{}\t{}\t{:.0}\t{}\t{:.2}\t{}\t{}–{}\t{:.0}\t{}\t{}\t{}\n",
                     k + 1,
                     l.verdict.ko(),
+                    l.peak_area_mm2,
                     l.score,
                     l.vol_ml,
                     self.infarct_side(l),

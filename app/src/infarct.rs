@@ -23,6 +23,8 @@ pub const ADC_CORE: f32 = 620.0;
 /// relative DWI signal for a seed / for growing
 pub const RDWI_SEED: f32 = 1.5;
 pub const RDWI_GROW: f32 = 1.25;
+/// relative DWI signal shown as "DWI high signal" even without restriction (shine-through list)
+pub const RDWI_HIGH: f32 = 1.3;
 /// relative ADC (to normal parenchyma of the slice) for growing
 pub const RADC_GROW: f32 = 0.75;
 /// FLAIR lesion / opposite side below this: DWI–FLAIR mismatch (quantitative variants 1.10–1.20)
@@ -97,7 +99,7 @@ impl Verdict {
             Verdict::Likely => "급성 경색 가능성 높음",
             Verdict::Suspect => "경색 의심 (확인 필요)",
             Verdict::Artifact => "인공물 가능성",
-            Verdict::Shine => "T2 shine-through (확산 제한 아님)",
+            Verdict::Shine => "DWI 고신호 · T2 shine-through (확산 제한 아님)",
         }
     }
     pub fn rgb(self) -> (u8, u8, u8) {
@@ -119,6 +121,8 @@ pub struct Lesion {
     pub z1: usize,
     /// slice with the most voxels
     pub peak_z: usize,
+    /// area on that axial slice, mm² (the list is ranked by it)
+    pub peak_area_mm2: f64,
     /// centroid on the peak slice (pixel)
     pub cx: f32,
     pub cy: f32,
@@ -733,7 +737,9 @@ pub fn analyze(inp: &Input) -> Result<InfResult, String> {
                 cls[k] = 1;
             } else if dv >= RDWI_GROW && av < ADC_CORE.max(700.0).max(RADC_GROW * ra) {
                 cls[k] = 2;
-            } else if dv >= 1.6 && av >= 0.95 * ra && av < 2500.0 {
+            } else if dv >= RDWI_HIGH && av < 3000.0 {
+                // bright on DWI but ADC not low enough for restriction: listed and coloured
+                // as DWI high signal / T2 shine-through
                 cls[k] = 3;
             }
         }
@@ -951,6 +957,7 @@ pub fn analyze(inp: &Input) -> Result<InfResult, String> {
             z0,
             z1,
             peak_z,
+            peak_area_mm2: per_z[peak_z] as f64 * d.sx * d.sy,
             cx: pcx / pc.max(1.0),
             cy: pcy / pc.max(1.0),
             rdwi: (sd / m as f64) as f32,
@@ -969,11 +976,15 @@ pub fn analyze(inp: &Input) -> Result<InfResult, String> {
             reasons,
         });
     }
-    // most convincing first (labels follow)
+    // largest extent on one axial cut first (labels follow); ties: restriction, score, volume
     let mut order: Vec<usize> = (0..lesions.len()).collect();
     order.sort_by(|a, b| {
         let (la, lb) = (&lesions[*a], &lesions[*b]);
-        (lb.kind == Kind::Restricted).cmp(&(la.kind == Kind::Restricted)).then(lb.score.cmp(&la.score)).then(lb.voxels.cmp(&la.voxels))
+        lb.peak_area_mm2
+            .total_cmp(&la.peak_area_mm2)
+            .then((lb.kind == Kind::Restricted).cmp(&(la.kind == Kind::Restricted)))
+            .then(lb.score.cmp(&la.score))
+            .then(lb.voxels.cmp(&la.voxels))
     });
     let mut remap = vec![0u16; lesions.len() + 1];
     for (new, old) in order.iter().enumerate() {
@@ -987,6 +998,36 @@ pub fn analyze(inp: &Input) -> Result<InfResult, String> {
         notes.push("b0 영상이 없어 신호 소실(출혈·석회) 검사는 하지 않았습니다.".into());
     }
     Ok(InfResult { w, h, n, sx: d.sx, sy: d.sy, sz: d.sz, mask, lab, lesions, axis, ref_dwi, ref_adc, notes })
+}
+
+// ------------------------------------------------------------------------------------------
+// ADC gauge (normal / abnormal ranges, for the point check)
+// ------------------------------------------------------------------------------------------
+
+/// Gauge scale, ×10⁻⁶ mm²/s; values above are drawn at the right end.
+pub const GAUGE_MAX: f32 = 2400.0;
+
+/// ADC ranges of adult brain, ×10⁻⁶ mm²/s: (from, to, label, colour). Normal parenchyma
+/// is about 700–1100 (white matter ~700–800, grey matter ~800–1000); below 620 is the
+/// ischaemic core (RAPID), 620–700 a borderline band; above ~1400 fast diffusion
+/// (chronic infarct / encephalomalacia, vasogenic oedema), CSF ~3000.
+pub const ADC_ZONES: [(f32, f32, &str, (u8, u8, u8)); 5] = [
+    (0.0, ADC_CORE, "확산 제한 (급성 경색 핵심)", (225, 45, 45)),
+    (ADC_CORE, 700.0, "경계 (약한 제한)", (245, 150, 40)),
+    (700.0, 1100.0, "정상 뇌 실질", (60, 190, 90)),
+    (1100.0, 1400.0, "약간 증가 (부종·신경교증)", (150, 200, 230)),
+    (1400.0, GAUGE_MAX, "증가 (만성 경색·연화·부종·뇌척수액)", (70, 120, 230)),
+];
+
+/// The range an ADC value falls in: (label, colour).
+pub fn adc_zone(adc: f32) -> (&'static str, (u8, u8, u8)) {
+    for z in ADC_ZONES {
+        if adc < z.1 {
+            return (z.2, z.3);
+        }
+    }
+    let z = ADC_ZONES[ADC_ZONES.len() - 1];
+    (z.2, z.3)
 }
 
 // ------------------------------------------------------------------------------------------
@@ -1509,8 +1550,8 @@ pub fn report(root: &std::path::Path) -> String {
             out += &format!("lesions {}\n", r.lesions.len());
             for (k, l) in r.lesions.iter().enumerate() {
                 out += &format!(
-                    "#{} {:?} {} score {} | {} vox {:.2} mL slices {}-{} peak {} at ({:.0},{:.0}) side {} | rDWI {:.2} ADC {:.0} p10 {:.0} contra {:?} rADC {:?} rFLAIR {:?} edge {:.2} base {} sym {} void {} | {}\n",
-                    k + 1, l.kind, l.verdict.ko(), l.score, l.voxels, l.vol_ml, l.z0 + 1, l.z1 + 1, l.peak_z + 1, l.cx, l.cy, l.img_side, l.rdwi, l.adc_mean, l.adc_p10, l.adc_contra.map(|v| v.round()), l.radc.map(|v| (v * 100.0).round() / 100.0), l.rflair.map(|v| (v * 100.0).round() / 100.0), l.edge_frac, l.base_slice, l.symmetric, l.b0_void, l.reasons.join("; ")
+                    "#{} {:?} {} score {} | {:.0} mm2 on cut | {} vox {:.2} mL slices {}-{} peak {} at ({:.0},{:.0}) side {} | rDWI {:.2} ADC {:.0} p10 {:.0} contra {:?} rADC {:?} rFLAIR {:?} edge {:.2} base {} sym {} void {} | {}\n",
+                    k + 1, l.kind, l.verdict.ko(), l.score, l.peak_area_mm2, l.voxels, l.vol_ml, l.z0 + 1, l.z1 + 1, l.peak_z + 1, l.cx, l.cy, l.img_side, l.rdwi, l.adc_mean, l.adc_p10, l.adc_contra.map(|v| v.round()), l.radc.map(|v| (v * 100.0).round() / 100.0), l.rflair.map(|v| (v * 100.0).round() / 100.0), l.edge_frac, l.base_slice, l.symmetric, l.b0_void, l.reasons.join("; ")
                 );
             }
             if let Ok(spec) = std::env::var("DV_PROBE") {

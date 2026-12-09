@@ -34,6 +34,8 @@ pub(super) enum RibbonTab {
     Fracture,
     /// acute infarct on diffusion MRI (DWI + ADC)
     Infarct,
+    /// MRI axial / coronal / sagittal side by side, one 3-D point marked on all
+    Mri3d,
 }
 
 impl RibbonTab {
@@ -50,6 +52,7 @@ impl RibbonTab {
             RibbonTab::Cta => "CTA",
             RibbonTab::Fracture => "Fracture",
             RibbonTab::Infarct => "Infarct (DWI)",
+            RibbonTab::Mri3d => "MRI 3D",
             RibbonTab::View => "보기",
         }
     }
@@ -57,7 +60,7 @@ impl RibbonTab {
         self as u8
     }
     pub fn from_u8(v: u8) -> RibbonTab {
-        [RibbonTab::Home, RibbonTab::Measure, RibbonTab::Muscle, RibbonTab::Hematoma, RibbonTab::Tissue, RibbonTab::View, RibbonTab::Multi, RibbonTab::Xray, RibbonTab::Brain, RibbonTab::Cta, RibbonTab::Fracture, RibbonTab::Infarct].get(v as usize).copied().unwrap_or(RibbonTab::Home)
+        [RibbonTab::Home, RibbonTab::Measure, RibbonTab::Muscle, RibbonTab::Hematoma, RibbonTab::Tissue, RibbonTab::View, RibbonTab::Multi, RibbonTab::Xray, RibbonTab::Brain, RibbonTab::Cta, RibbonTab::Fracture, RibbonTab::Infarct, RibbonTab::Mri3d].get(v as usize).copied().unwrap_or(RibbonTab::Home)
     }
     fn is_analysis(self) -> bool {
         matches!(self, RibbonTab::Muscle | RibbonTab::Hematoma | RibbonTab::Tissue | RibbonTab::Multi | RibbonTab::Xray | RibbonTab::Brain | RibbonTab::Cta | RibbonTab::Fracture | RibbonTab::Infarct)
@@ -236,7 +239,7 @@ impl ViewerApp {
                 self.file_menu(ui, ctx);
             });
             ui.add_space(6.0);
-            let tabs: Vec<RibbonTab> = [RibbonTab::Home, RibbonTab::Measure, RibbonTab::Muscle, RibbonTab::Multi, RibbonTab::Hematoma, RibbonTab::Tissue, RibbonTab::Brain, RibbonTab::Infarct, RibbonTab::Cta, RibbonTab::Fracture, RibbonTab::Xray, RibbonTab::View]
+            let tabs: Vec<RibbonTab> = [RibbonTab::Home, RibbonTab::Measure, RibbonTab::Muscle, RibbonTab::Multi, RibbonTab::Hematoma, RibbonTab::Tissue, RibbonTab::Brain, RibbonTab::Infarct, RibbonTab::Cta, RibbonTab::Fracture, RibbonTab::Xray, RibbonTab::Mri3d, RibbonTab::View]
                 .into_iter()
                 .filter(|t| !t.is_analysis() || self.analysis())
                 .collect();
@@ -247,6 +250,7 @@ impl ViewerApp {
                     RibbonTab::Hematoma => r.on_hover_text("T1·T2로 출혈 시기를 픽셀마다 판정해 색으로 표시"),
                     RibbonTab::Fracture => r.on_hover_text("CT 척추 압박골절: 척추체 앞·가운데·뒤 높이를 자동으로 재어 Genant 등급으로 표시"),
                     RibbonTab::Cta => r.on_hover_text("CT 혈관조영: 머리·목·몸통·다리 어디든 ROI로 잘라 MIP/3D로 보고, 혈관 단면 지름·협착을 잽니다"),
+                    RibbonTab::Mri3d => r.on_hover_text("MRI 축상·관상·시상(T1/T2)을 2×2로 놓고, 한 곳을 누르면 나머지 창이 같은 3D 위치로 이동해 마커로 표시"),
                     RibbonTab::Infarct => r.on_hover_text("뇌 MRI 확산 강조 영상(DWI)과 ADC로 급성 경색(확산 제한)을 자동으로 찾고, 누른 위치가 경색인지 판정"),
                     RibbonTab::Brain => r.on_hover_text("머리 CT: 뇌 부피·BPF, 뇌실(Evans index 자동), 수두증·위축을 문헌 기준과 비교"),
                     RibbonTab::Xray => r.on_hover_text("서서 찍은 AP·Lateral X-ray: 골두·척추체 측정, 골반 지표, 3D 모형"),
@@ -299,6 +303,7 @@ impl ViewerApp {
                         RibbonTab::Cta => self.ribbon_cta(ui),
                         RibbonTab::Fracture => self.ribbon_fracture(ui),
                         RibbonTab::Infarct => self.ribbon_infarct(ui),
+                        RibbonTab::Mri3d => self.ribbon_mri3d(ui),
                         RibbonTab::View => self.ribbon_view(ui),
                     }
                 });
@@ -326,6 +331,11 @@ impl ViewerApp {
                 self.show_tissue = false;
                 self.hema_overlay = false;
                 self.multi_overlay = false;
+            }
+            RibbonTab::Mri3d => {
+                if self.loc3d.ax.is_none() && self.loc3d.cor.is_none() && self.loc3d.sag.is_none() {
+                    self.loc3d_autopick();
+                }
             }
             RibbonTab::Infarct => {
                 self.panel_ctx = PanelCtx::Infarct;
@@ -1127,6 +1137,126 @@ impl ViewerApp {
     // --------------------------------------------------------------------------------------
     // Infarct (DWI + ADC)
     // --------------------------------------------------------------------------------------
+    fn ribbon_mri3d(&mut self, ui: &mut Ui) {
+        use super::loc3d::{lps_text, Plane, Weight};
+        let list = self.loc3d_candidates();
+        group(ui, "영상 지정", |ui| {
+            for which in 0..4usize {
+                let plane = [Some(Plane::Ax), Some(Plane::Cor), Some(Plane::Sag), None][which];
+                let cur = match which {
+                    0 => self.loc3d.ax.clone(),
+                    1 => self.loc3d.cor.clone(),
+                    2 => self.loc3d.sag.clone(),
+                    _ => self.loc3d.extra.clone(),
+                };
+                let (icon, label) = match plane {
+                    Some(p) => (p.short(), format!("{} ▾", p.short())),
+                    None => ("4", "창 4 ▾".to_string()),
+                };
+                let title = match plane {
+                    Some(p) => format!("창 {} — {}", which + 1, p.ko()),
+                    None => "창 4 — 아무 시리즈 (선택)".to_string(),
+                };
+                let tip = cur.as_deref().map(|u| self.series_label(u)).unwrap_or_else(|| "고르지 않음".into());
+                let r = big(ui, icon, &label, cur.is_some(), &format!("{title}: {tip}"));
+                let mut pick: Option<Option<String>> = None;
+                dropdown(ui, &format!("loc3d{which}"), r, |ui| {
+                    ui.label(RichText::new(&title).strong());
+                    if ui.selectable_label(cur.is_none(), "고르지 않음").clicked() {
+                        pick = Some(None);
+                    }
+                    ui.separator();
+                    if list.is_empty() {
+                        ui.label("열린 MRI 검사가 없습니다");
+                    }
+                    // this plane first (T1 / T2 / FLAIR tags), then the rest of the study
+                    let mut shown = Vec::new();
+                    for c in list.iter().filter(|c| plane.is_none() || c.plane == plane) {
+                        let t = format!("{}{}{}{}", if c.weight.tag().is_empty() { String::new() } else { format!("[{}] ", c.weight.tag()) }, c.label, if c.post { "  (조영 후)" } else { "" }, format!("  · {}장", c.images));
+                        if ui.selectable_label(cur.as_deref() == Some(c.uid.as_str()), t).clicked() {
+                            pick = Some(Some(c.uid.clone()));
+                        }
+                        shown.push(c.uid.clone());
+                    }
+                    if plane.is_some() {
+                        ui.separator();
+                        ui.label(RichText::new("다른 방향·기타 시리즈").small().weak());
+                        for c in list.iter().filter(|c| !shown.contains(&c.uid)) {
+                            let t = format!("{}  ({})", c.label, c.plane.map(|p| p.short()).unwrap_or("여러 방향"));
+                            if ui.selectable_label(cur.as_deref() == Some(c.uid.as_str()), RichText::new(t).weak()).clicked() {
+                                pick = Some(Some(c.uid.clone()));
+                            }
+                        }
+                    }
+                });
+                if let Some(u) = pick {
+                    match which {
+                        0 => self.loc3d.ax = u.clone(),
+                        1 => self.loc3d.cor = u.clone(),
+                        2 => self.loc3d.sag = u.clone(),
+                        _ => self.loc3d.extra = u.clone(),
+                    }
+                    // the pane shows the choice at once (2×2)
+                    if self.rows * self.cols == 4 {
+                        if let Some(r) = u.as_ref().and_then(|u| self.find_series(u)) {
+                            self.assign(which, r);
+                            let n = self.views[which].stack.len();
+                            self.views[which].index = n / 2;
+                            self.loc3d_follow();
+                        }
+                    }
+                    close_popup(ui);
+                }
+            }
+            column(ui, |ui| {
+                for (w, name) in [(Weight::T2, "T2 우선"), (Weight::T1, "T1 우선")] {
+                    if ui.radio(self.loc3d.prefer == w, name).on_hover_text("자동 인식이 축상·관상·시상마다 이 강조 영상을 먼저 고릅니다").clicked() && self.loc3d.prefer != w {
+                        self.loc3d.prefer = w;
+                        self.loc3d_autopick();
+                        if self.rows * self.cols == 4 {
+                            self.loc3d_layout();
+                        }
+                    }
+                }
+                if small(ui, "★", "자동 인식", false, "검사에서 축상·관상·시상 시리즈를 이름(T1·T2·FLAIR)과 영상 방향으로 찾습니다").clicked() {
+                    self.loc3d_autopick();
+                }
+            });
+            column(ui, |ui| {
+                if small(ui, "⊞", "2×2 배치", false, "AX | COR / SAG | 창 4").clicked() {
+                    self.loc3d_layout();
+                }
+            });
+        });
+        group(ui, "3D 위치", |ui| {
+            if big(ui, "⌖", "3D 위치", self.loc3d.mode, "켜고 영상을 누르면 그 점의 3D 좌표로 나머지 창이 이동하고, 모든 창에 마커로 표시합니다").clicked() {
+                self.loc3d.mode = !self.loc3d.mode;
+                if self.loc3d.mode && self.rows * self.cols != 4 && (self.loc3d.ax.is_some() || self.loc3d.cor.is_some() || self.loc3d.sag.is_some()) {
+                    self.loc3d_layout();
+                }
+            }
+            column(ui, |ui| {
+                ui.checkbox(&mut self.loc3d.cross, "십자선");
+                if small(ui, "✕", "지우기", false, "표시한 3D 위치를 지웁니다").clicked() {
+                    self.loc3d.point = None;
+                    self.loc3d.src = None;
+                }
+            });
+        });
+        group(ui, "현재 위치", |ui| {
+            column(ui, |ui| match self.loc3d.point {
+                Some(p) => {
+                    ui.label(RichText::new(lps_text(p)).strong());
+                    ui.label(RichText::new("R/L·A/P·S/I = 환자 기준 (DICOM 좌표, mm)").small().weak());
+                }
+                None => {
+                    ui.label(RichText::new("아직 없음").weak());
+                    ui.label(RichText::new("[3D 위치]를 켜고 영상을 누르세요").small().weak());
+                }
+            });
+        });
+    }
+
     fn ribbon_infarct(&mut self, ui: &mut Ui) {
         let list = self.infarct_series_list();
         group(ui, "영상 지정", |ui| {

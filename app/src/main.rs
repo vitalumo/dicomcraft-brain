@@ -59,6 +59,7 @@ fn main() {
     let mut test_vr = false;
     let mut test_brain = false;
     let mut test_infarct = false;
+    let mut test_loc3d = false;
     let mut start_tab: Option<u8> = None;
     let mut r2_mask = false;
     let mut i = 0;
@@ -87,12 +88,13 @@ fn main() {
             "--test-vr" => test_vr = true,
             "--test-brain" => test_brain = true,
             "--test-infarct" => test_infarct = true,
+            "--test-loc3d" => test_loc3d = true,
             "--test-multi" => test_multi = 1,
             "--test-multi-auto" => test_multi = 2,
             "--test-multi-series" => test_multi = 3,
             "--tab" => {
                 // ribbon tab to open: home, measure, muscle, hema, view
-                start_tab = args.get(i + 1).and_then(|t| ["home", "measure", "muscle", "hema", "tissue", "view", "multi", "xray", "brain", "cta", "fracture", "infarct"].iter().position(|x| x == t)).map(|p| p as u8);
+                start_tab = args.get(i + 1).and_then(|t| ["home", "measure", "muscle", "hema", "tissue", "view", "multi", "xray", "brain", "cta", "fracture", "infarct", "mri3d"].iter().position(|x| x == t)).map(|p| p as u8);
                 i += 1;
             }
             "--r2-mask" => r2_mask = true,
@@ -158,6 +160,7 @@ fn main() {
             app.test_vr = test_vr;
             app.test_brain = test_brain;
             app.test_infarct = test_infarct;
+            app.test_loc3d = test_loc3d;
             app.start_tab = start_tab;
             if r2_mask {
                 app.r2_mask_on = true;

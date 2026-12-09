@@ -24,6 +24,7 @@ mod cta;
 mod fracture;
 mod hema;
 mod infarct;
+mod loc3d;
 mod fatgrade;
 mod legend;
 mod multi;
@@ -424,7 +425,9 @@ pub struct ViewerApp {
     fracture: fracture::FractureState,
     /// acute infarct on diffusion MRI
     infarct: infarct::InfarctState,
+    loc3d: loc3d::Loc3dState,
     pub test_infarct: bool,
+    pub test_loc3d: bool,
     pub test_brain: bool,
     test_brain_manual: bool,
     /// NIfTI files whose saved annotations were already looked at
@@ -589,7 +592,9 @@ impl ViewerApp {
             test_drag_start: None,
             fracture: fracture::FractureState::default(),
             infarct: infarct::InfarctState::default(),
+            loc3d: loc3d::Loc3dState::default(),
             test_infarct: false,
+            test_loc3d: false,
             test_brain: false,
             test_brain_manual: false,
             nii_seen: Default::default(),
@@ -614,6 +619,7 @@ impl ViewerApp {
                     RibbonTab::Cta => app.panel_ctx = PanelCtx::Cta,
                     RibbonTab::Fracture => app.panel_ctx = PanelCtx::Fracture,
                     RibbonTab::Infarct => app.panel_ctx = PanelCtx::Infarct,
+                    RibbonTab::Mri3d => app.loc3d.mode = false,
                     RibbonTab::Xray => {
                         app.panel_ctx = PanelCtx::Xray;
                         app.xr.show = true;
@@ -1601,6 +1607,9 @@ impl ViewerApp {
         if self.infarct_overlay_on(vi) {
             self.draw_infarct_overlay(ui, vi, rect);
         }
+        if self.loc3d_overlay_on(vi) {
+            self.draw_loc3d_overlay(ui, vi, rect);
+        }
         if tissue_on {
             self.draw_tissue_overlay(ui, vi, rect);
         }
@@ -1730,6 +1739,13 @@ impl ViewerApp {
                 self.infarct_probe_at(vi, p);
             }
         }
+        let loc3d_click = self.loc3d.mode && self.ribbon_tab == RibbonTab::Mri3d && resp.clicked_by(PointerButton::Primary);
+        if loc3d_click {
+            if let Some(p) = ptr_img {
+                self.loc3d_click(vi, p);
+            }
+        }
+        let infarct_click = infarct_click || loc3d_click;
         if !infarct_click && !erasing && (resp.clicked_by(PointerButton::Primary) || resp.secondary_clicked()) {
             if let Some(p) = ptr_img {
                 let primary_click = resp.clicked_by(PointerButton::Primary);
@@ -4546,7 +4562,7 @@ impl eframe::App for ViewerApp {
         if let Some(path) = self.screenshot.clone() {
             ctx.request_repaint();
             // wait for folders given on the command line to be read and shown
-            let busy = self.lib.scanning > 0 || !self.pick.is_empty() || self.test_roi || self.test_bone || self.test_hema || self.test_auto || self.test_multi > 0 || self.auto_job.is_some() || self.test_3d || self.vol3d.busy() || self.test_xr || self.xr.pick_pending || self.test_vr || self.volren.busy() || self.test_brain || self.brain.busy() || self.test_brain_manual || self.fracture.busy() || self.test_infarct || self.infarct.busy();
+            let busy = self.lib.scanning > 0 || !self.pick.is_empty() || self.test_roi || self.test_bone || self.test_hema || self.test_auto || self.test_multi > 0 || self.auto_job.is_some() || self.test_3d || self.vol3d.busy() || self.test_xr || self.xr.pick_pending || self.test_vr || self.volren.busy() || self.test_brain || self.brain.busy() || self.test_brain_manual || self.fracture.busy() || self.test_infarct || self.infarct.busy() || self.test_loc3d || self.loc3d.test_click.is_some();
             if busy {
                 self.shot_ready_at = self.frame_count + 90;
             }
@@ -4756,6 +4772,26 @@ impl eframe::App for ViewerApp {
                 (v.len() == 3).then(|| (v[0], v[1], v[2].saturating_sub(1)))
             });
             self.infarct.probe_mode = self.infarct.test_probe.is_some();
+        }
+        if self.test_loc3d && self.pick.is_empty() && self.lib.scanning == 0 && self.views[self.active].current().is_some() {
+            self.test_loc3d = false;
+            self.select_tab(RibbonTab::Mri3d);
+            if let Ok(w) = std::env::var("DV_TEST_LOC3D_WEIGHT") {
+                self.loc3d.prefer = if w.eq_ignore_ascii_case("t1") { loc3d::Weight::T1 } else { loc3d::Weight::T2 };
+                self.loc3d_autopick();
+            }
+            self.loc3d_layout();
+            self.loc3d.mode = true;
+            self.loc3d.test_click = std::env::var("DV_TEST_LOC3D").ok().and_then(|s| {
+                let v: Vec<f32> = s.split(',').filter_map(|x| x.trim().parse().ok()).collect();
+                (v.len() == 2).then(|| (v[0], v[1]))
+            });
+        } else if let Some((fx, fy)) = self.loc3d.test_click {
+            // after the panes have been drawn once
+            if (0..4).all(|vi| self.views[vi].stack.is_empty() || self.views[vi].last_dims.0 > 0) {
+                self.loc3d.test_click = None;
+                self.loc3d_test_click(fx, fy);
+            }
         }
         if let (Some(t), true) = (self.infarct.test_probe, self.infarct.run.is_some() && !self.infarct.busy()) {
             self.infarct.test_probe = None;

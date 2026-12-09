@@ -633,3 +633,40 @@ interleaved by instance; b-value only in GE (0043,1039)), Se 650 "ADC (10^-6 mm?
   (suspect). Command line: `--infarct-report <folder>` (`DV_PROBE=x,y,z`, `DV_INFARCT_PNG=<dir>`,
   `DV_INFARCT_CONTENT=1`). App check: `--test-infarct` (`DV_TEST_INFARCT_LAYOUT=1`,
   `DV_TEST_INFARCT_PROBE=x,y,z`).
+
+## Infarct list and ADC gauge; MRI 3D tab (round 26, 1.11.0)
+
+Data: brain MRI 00342473 (GE 3 T) again. A user saw a bright DWI area but the tab reported
+nothing: inside the analysed brain the brightest smoothed DWI is 1.48× the slice's normal
+parenchyma (slices 6–25), below the seed (1.5×) and the old shine-through level (1.6×).
+
+- DWI high signal without restriction: any voxel ≥ `RDWI_HIGH` 1.3× (and not a seed / grow
+  voxel) is class 3, ≥ 12 voxels → listed as "DWI 고신호 · T2 shine-through". On this study:
+  12 spots of 8–32 mm², ADC 722–1040 (mostly cortical edge). Shown by default (list + yellow
+  overlay); the ribbon checkbox still hides them.
+- List order: largest area on one axial cut first (`Lesion::peak_area_mm2` = voxels on the peak
+  slice × pixel area); ties by restriction, score, volume. Column "단면 mm²", also in the copy.
+- ADC gauge (`infarct::ADC_ZONES`, ×10⁻⁶ mm²/s): < 620 core (red), 620–700 borderline
+  (orange), 700–1100 normal parenchyma (green), 1100–1400 mild increase (light blue),
+  ≥ 1400 increased / CSF (blue); scale 0–2400. Point check: large gauge in the panel (▼ the
+  point, white tick = slice's normal parenchyma, cyan = opposite side), small gauge beside the
+  marker on every pane. ADC numbers in the list take the zone colour.
+- Still open: slices below the brain blob (here 1–5: lower cerebellum / brainstem) are left
+  out of the analysis, so a lesion there is not listed.
+
+MRI 3D tab (`app/loc3d.rs`, plain viewer too):
+- Series plane from the image normal (largest LPS component), ≥ 80 % of a series' images
+  (a 3-plane localizer has none). Weighting from the description: FLAIR, T2* (gre/swi/ffe),
+  T2, T1 (also mprage/bravo/spgr/vibe/tfe). Left out: localizer, DWI/ADC (b ≥ 50), TOF/MRA,
+  perfusion, DTI.
+- Auto pick per plane: preferred weighting (T2 or T1, ribbon), then T1/T2, FLAIR, others, T2*;
+  pre-contrast first; more images first. Pane 4: another axial of a different weighting
+  (FLAIR first). On this study: AX T2 PRO, COR T2 PRO, SAG T1 FSE (no sagittal T2), AXL T2 FLAIR.
+- 3D 위치: click → `Geom::to_patient` of the clicked image; each other visible pane with the
+  same Frame of Reference goes to its image (parallel to what it shows) with the smallest
+  point-to-plane distance, inside the image before outside, nearest the current index among
+  ties. Marker: solid ring + ticks when the point is within half the slice spacing of the
+  shown plane, dashed ring + distance otherwise; optional cross-hair. Panes of another frame of
+  reference are not moved. Coordinates shown as R/L, A/P, S/I mm.
+- Check: `DV_TEST_LOC3D="0.62,0.45" dicom-viewer <folder> --test-loc3d --screenshot out.png`
+  (click at that fraction of pane 1's image; `DV_TEST_LOC3D_WEIGHT=t1` prefers T1).
