@@ -28,6 +28,7 @@ mod loc3d;
 mod fatgrade;
 mod legend;
 mod multi;
+mod nav;
 mod nifti_io;
 mod ribbon;
 mod tissue;
@@ -428,6 +429,11 @@ pub struct ViewerApp {
     loc3d: loc3d::Loc3dState,
     pub test_infarct: bool,
     pub test_loc3d: bool,
+    /// paths sent by copies of the program started from Explorer
+    pub inbox: Option<crate::single::Inbox>,
+    /// file clicked in Explorer: its series is shown at that image once read
+    pub focus_file: Option<PathBuf>,
+    nav: nav::NavState,
     pub test_brain: bool,
     test_brain_manual: bool,
     /// NIfTI files whose saved annotations were already looked at
@@ -595,6 +601,9 @@ impl ViewerApp {
             loc3d: loc3d::Loc3dState::default(),
             test_infarct: false,
             test_loc3d: false,
+            inbox: None,
+            focus_file: None,
+            nav: nav::NavState::default(),
             test_brain: false,
             test_brain_manual: false,
             nii_seen: Default::default(),
@@ -1051,172 +1060,6 @@ impl ViewerApp {
         self.tool = t;
         for v in &mut self.views {
             v.draft = None;
-        }
-    }
-
-    fn series_panel(&mut self, ui: &mut egui::Ui) {
-        ui.heading("환자 / 검사");
-        if self.lib.patients.is_empty() {
-            ui.add_space(8.0);
-            ui.label("열린 영상이 없습니다.");
-        }
-        if self.lib.has_demo() {
-            ui.add_space(4.0);
-            ui.label(
-                RichText::new("파일이나 폴더를 이 창으로 끌어다 놓거나\n위의 [폴더 열기]를 누르세요.\n아래는 연습용 예시 영상입니다.")
-                    .color(Color32::from_rgb(170, 190, 210)),
-            );
-        }
-        ui.separator();
-        let mut clicked: Option<SeriesRef> = None;
-        let mut set_kind: Option<(SeriesRef, MapKind)> = None;
-        let analysis_on = self.analysis();
-        let mut want_thumbs: Vec<(String, ImgKey)> = Vec::new();
-        let active_uid = self.views[self.active].series_uid.clone();
-        egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-            for (pi, p) in self.lib.patients.iter().enumerate() {
-                let head = format!(
-                    "{}  {}{}",
-                    if p.name.is_empty() { "(이름 없음)" } else { &p.name },
-                    p.id,
-                    if p.sex.is_empty() { String::new() } else { format!("  {}", p.sex) }
-                );
-                egui::CollapsingHeader::new(RichText::new(head).strong()).id_salt(("pat", pi)).default_open(true).show(ui, |ui| {
-                    for (si, s) in p.studies.iter().enumerate() {
-                        let shead = format!("{}  {}", fmt_date(&s.date), if s.desc.is_empty() { "검사" } else { &s.desc });
-                        egui::CollapsingHeader::new(shead).id_salt(("study", pi, si)).default_open(true).show(ui, |ui| {
-                            for (ri, r) in s.series.iter().enumerate() {
-                                let sel = active_uid.as_deref() == Some(r.uid.as_str());
-                                // series that open as a colour map (PDFF, R2*, T2*) stand out in light orange
-                                let is_map = analysis_on && r.kind.is_map();
-                                let (fill, text, sub) = match (is_map, sel) {
-                                    (true, false) => (Color32::from_rgb(255, 214, 168), Color32::from_rgb(45, 30, 15), Color32::from_rgb(110, 70, 30)),
-                                    (true, true) => (Color32::from_rgb(244, 168, 92), Color32::from_rgb(30, 18, 5), Color32::from_rgb(80, 45, 10)),
-                                    (false, true) => (Color32::from_rgb(38, 70, 110), Color32::from_gray(235), Color32::from_gray(170)),
-                                    (false, false) => (Color32::from_rgb(36, 40, 47), Color32::from_gray(220), Color32::from_gray(150)),
-                                };
-                                let frame = egui::Frame::none()
-                                    .fill(fill)
-                                    .stroke(if sel { Stroke::new(2.0_f32, Color32::from_rgb(70, 150, 240)) } else { Stroke::NONE })
-                                    .rounding(4.0)
-                                    .inner_margin(4.0);
-                                let resp = frame
-                                    .show(ui, |ui| {
-                                        ui.set_width(ui.available_width());
-                                        ui.horizontal(|ui| {
-                                            let size = Vec2::splat(56.0);
-                                            if let Some(t) = self.thumbs.get(&r.uid) {
-                                                let ts = t.size_vec2();
-                                                let s = (56.0 / ts.x.max(ts.y)).min(1.0);
-                                                ui.add_sized(size, egui::Image::new((t.id(), ts * s)));
-                                            } else {
-                                                let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
-                                                ui.painter().rect_filled(rect, 3.0, Color32::from_rgb(20, 22, 26));
-                                                if let Some(mid) = r.items.get(r.items.len() / 2) {
-                                                    want_thumbs.push((r.uid.clone(), mid.key.clone()));
-                                                }
-                                            }
-                                            ui.vertical(|ui| {
-                                                ui.horizontal(|ui| {
-                                                    ui.label(
-                                                        RichText::new(format!(
-                                                            "{}{}",
-                                                            r.number.map(|n| format!("Se {n} ")).unwrap_or_default(),
-                                                            r.modality
-                                                        ))
-                                                        .strong()
-                                                        .color(text),
-                                                    );
-                                                    if is_map {
-                                                        let badge = egui::Frame::none()
-                                                            .fill(Color32::from_rgb(214, 96, 20))
-                                                            .rounding(3.0)
-                                                            .inner_margin(egui::Margin::symmetric(4.0, 0.0));
-                                                        badge.show(ui, |ui| {
-                                                            ui.label(RichText::new(format!("컬러 {}", r.kind.value_label())).small().strong().color(Color32::WHITE));
-                                                        });
-                                                    }
-                                                });
-                                                if !r.desc.is_empty() {
-                                                    ui.label(RichText::new(&r.desc).small().color(text));
-                                                }
-                                                ui.label(RichText::new(format!("{}장", r.image_count())).small().color(sub));
-                                            });
-                                        });
-                                    })
-                                    .response;
-                                let resp = ui.interact(resp.rect, egui::Id::new(("series", pi, si, ri)), Sense::click());
-                                if resp.clicked() {
-                                    clicked = Some(SeriesRef { patient: pi, study: si, series: ri });
-                                }
-                                let tip = format!(
-                                    "{}\n영상 종류: {} (판별 근거: {}){}\n오른쪽 클릭: 영상 종류 직접 지정",
-                                    if is_map {
-                                        "누르면 선택된 화면 칸에 컬러 맵으로 표시합니다 (정량 분석 패널이 함께 열림)"
-                                    } else {
-                                        "누르면 선택된 화면 칸에 표시합니다"
-                                    },
-                                    r.kind.name(),
-                                    r.kind_reason,
-                                    if r.kind != r.kind_auto { " · 직접 지정함" } else { "" }
-                                );
-                                let this = SeriesRef { patient: pi, study: si, series: ri };
-                                resp.clone().context_menu(|ui| {
-                                    ui.label(RichText::new("영상 종류 지정").strong());
-                                    ui.label(RichText::new(format!("자동 판별: {} ({})", r.kind_auto.name(), r.kind_reason)).small().weak());
-                                    for k in quant::ALL_KINDS {
-                                        if ui.radio(r.kind == *k, k.name()).clicked() {
-                                            set_kind = Some((this, *k));
-                                            ui.close_menu();
-                                        }
-                                    }
-                                    if r.kind != r.kind_auto && ui.button("자동 판별로 되돌리기").clicked() {
-                                        set_kind = Some((this, r.kind_auto));
-                                        ui.close_menu();
-                                    }
-                                });
-                                resp.on_hover_text(tip);
-                                ui.add_space(3.0);
-                            }
-                        });
-                    }
-                });
-            }
-        });
-        if let Some(r) = clicked {
-            let a = self.active;
-            self.assign(a, r);
-        }
-        if let Some((r, k)) = set_kind {
-            let uid = self.lib.series(r).map(|s| s.uid.clone());
-            if let Some(s) = self.lib.series_mut(r) {
-                s.kind = k;
-            }
-            self.message = format!("시리즈 영상 종류를 '{}'(으)로 지정했습니다.", k.name());
-            for vi in 0..self.views.len() {
-                if self.views[vi].series_uid.is_some() && self.views[vi].series_uid == uid {
-                    self.assign(vi, r);
-                }
-            }
-        }
-        // thumbnails: build the ones whose image is ready, ask for the rest
-        for (uid, key) in want_thumbs.into_iter().take(6) {
-            match self.dec.get(&key, false) {
-                Entry::Ready(img) => {
-                    if let Some(f) = img.frames.get(img.frames.len() / 2) {
-                        let (c, w) = img.window.unwrap_or_else(|| render::auto_window(f));
-                        let ci = render::thumbnail(f, c, w, img.monochrome1, 96);
-                        let tex = ui.ctx().load_texture(format!("thumb-{uid}"), ci, TextureOptions::LINEAR);
-                        self.thumbs.insert(uid, tex);
-                    }
-                }
-                Entry::Failed(_) => {
-                    let ci = ColorImage::new([8, 8], Color32::from_rgb(120, 40, 40));
-                    let tex = ui.ctx().load_texture(format!("thumb-{uid}"), ci, TextureOptions::NEAREST);
-                    self.thumbs.insert(uid, tex);
-                }
-                Entry::Loading => {}
-            }
         }
     }
 
@@ -4627,9 +4470,11 @@ impl eframe::App for ViewerApp {
         if !dropped.is_empty() {
             self.open_paths(dropped, ctx);
         }
+        self.nav_take_inbox(ctx);
 
         if self.lib.poll() {
             self.refresh_views();
+            self.nav_focus_step();
             self.nifti_restore_new();
             if self.lib.scanning == 0 {
                 self.message = format!(

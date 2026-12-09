@@ -94,6 +94,10 @@ pub struct Study {
     pub date: String,
     pub time: String,
     pub desc: String,
+    /// hospital name from the files (empty when not stored)
+    pub institution: String,
+    /// folder of the first file read, to tell discs / downloads apart
+    pub folder: String,
     pub series: Vec<Series>,
 }
 
@@ -223,6 +227,8 @@ impl Library {
                 date: "".into(),
                 time: "".into(),
                 desc: "예시 검사".into(),
+                institution: String::new(),
+                folder: String::new(),
                 series: vec![Series {
                     uid: "demo-1".into(),
                     number: Some(1),
@@ -279,6 +285,41 @@ impl Library {
             }
         }
         v
+    }
+
+    /// Every study of every patient, newest first: everything opened is read as one person's
+    /// record, so studies from several hospitals and dates line up on one time line.
+    pub fn timeline(&self) -> Vec<(usize, usize)> {
+        let mut v: Vec<(usize, usize)> = self.patients.iter().enumerate().flat_map(|(pi, p)| (0..p.studies.len()).map(move |si| (pi, si))).collect();
+        v.sort_by(|a, b| {
+            let sa = &self.patients[a.0].studies[a.1];
+            let sb = &self.patients[b.0].studies[b.1];
+            (sb.date.as_str(), sb.time.as_str()).cmp(&(sa.date.as_str(), sa.time.as_str())).then(a.cmp(b))
+        });
+        v
+    }
+
+    /// Distinct hospital names, in order of first appearance on the time line ("" = not stored).
+    pub fn institutions(&self) -> Vec<String> {
+        let mut out: Vec<String> = Vec::new();
+        for (pi, si) in self.timeline() {
+            let n = &self.patients[pi].studies[si].institution;
+            if !out.contains(n) {
+                out.push(n.clone());
+            }
+        }
+        out
+    }
+
+    /// Modalities of a study (CT, MR ...), in series order, without repeats.
+    pub fn study_modalities(s: &Study) -> Vec<String> {
+        let mut out: Vec<String> = Vec::new();
+        for r in &s.series {
+            if !r.modality.is_empty() && !out.contains(&r.modality) {
+                out.push(r.modality.clone());
+            }
+        }
+        out
     }
 
     /// Start scanning files and folders in the background.
@@ -447,12 +488,17 @@ impl Library {
                     date: h.study_date.clone(),
                     time: h.study_time.clone(),
                     desc: h.study_desc.clone(),
+                    institution: h.institution.clone(),
+                    folder: folder.clone(),
                     series: vec![],
                 });
                 p.studies.len() - 1
             }
         };
         let s = &mut p.studies[si];
+        if s.institution.is_empty() && !h.institution.is_empty() {
+            s.institution = h.institution.clone();
+        }
         let ri = match s.series.iter().position(|r| r.uid == series_uid) {
             Some(i) => i,
             None => {

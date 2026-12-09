@@ -19,6 +19,7 @@ mod phantom;
 mod quant;
 mod render;
 mod roi_file;
+mod single;
 mod spine;
 
 use std::path::PathBuf;
@@ -62,6 +63,8 @@ fn main() {
     let mut test_loc3d = false;
     let mut start_tab: Option<u8> = None;
     let mut r2_mask = false;
+    let mut new_window = false;
+    let mut focus: Option<PathBuf> = None;
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
@@ -98,6 +101,17 @@ fn main() {
                 i += 1;
             }
             "--r2-mask" => r2_mask = true,
+            "--new-window" => new_window = true,
+            "--folder-of" => {
+                // Explorer "open with" on one file: read every DICOM file in its folder too
+                if let Some(f) = args.get(i + 1).map(PathBuf::from) {
+                    if f.is_file() && focus.is_none() {
+                        focus = Some(f.clone());
+                    }
+                    open.extend(single::folder_of(&f));
+                }
+                i += 1;
+            }
             "--active" => {
                 active = args.get(i + 1).and_then(|v| v.parse().ok()).unwrap_or(0usize).min(3);
                 i += 1;
@@ -127,8 +141,24 @@ fn main() {
         i += 1;
     }
 
+    // Explorer starts one copy per selected item: send the paths to the window already open
+    let testing = screenshot.is_some()
+        || test_roi || test_bone || test_hema || test_auto || test_3d || test_xr || test_vr || test_brain || test_infarct || test_loc3d
+        || test_multi != 0
+        || !pick.is_empty();
+    let req = single::Request { paths: open, focus };
+    let inbox = if testing {
+        None
+    } else {
+        match single::start(&req, !new_window) {
+            single::Start::Forwarded => return,
+            single::Start::Window(inbox) => inbox,
+        }
+    };
+    let single::Request { paths: open, focus } = req;
+
     let mut viewport = egui::ViewportBuilder::default()
-        .with_title("DICOM 뷰어")
+        .with_title(format!("DICOM 뷰어 {}", env!("CARGO_PKG_VERSION")))
         .with_inner_size([1360.0, 860.0])
         .with_min_inner_size([800.0, 520.0]);
     if let Ok(img) = image::load_from_memory(include_bytes!("../installer/app.png")) {
@@ -162,6 +192,11 @@ fn main() {
             app.test_infarct = test_infarct;
             app.test_loc3d = test_loc3d;
             app.start_tab = start_tab;
+            app.focus_file = focus;
+            if let Some(ib) = inbox {
+                ib.attach(&cc.egui_ctx);
+                app.inbox = Some(ib);
+            }
             if r2_mask {
                 app.r2_mask_on = true;
             }

@@ -670,3 +670,29 @@ MRI 3D tab (`app/loc3d.rs`, plain viewer too):
   reference are not moved. Coordinates shown as R/L, A/P, S/I mm.
 - Check: `DV_TEST_LOC3D="0.62,0.45" dicom-viewer <folder> --test-loc3d --screenshot out.png`
   (click at that fraction of pane 1's image; `DV_TEST_LOC3D_WEIGHT=t1` prefers T1).
+
+## Opening from Explorer; one window; date / hospital time line (round 27, 1.12.0)
+
+- **Explorer menu** (installer section "탐색기 오른쪽 클릭 메뉴"): `Directory\shell`, `Directory\Background\shell`
+  and `*\shell` verbs under HKLM\Software\Classes, key `DicomViewer`, `MultiSelectModel=Player`. A folder is passed
+  as is (scanned recursively, as before). A file goes through `--folder-of FILE`: the file plus every file in the
+  same folder (not sub-folders) that `looks_like_dicom` or is NIfTI, so a stray .txt/.jpg does not end up as a
+  read error. The .dcm "open with" commands use `--folder-of` too. On Windows 11 these classic verbs sit under
+  "Show more options"; a top-level entry would need a packaged IExplorerCommand.
+- **One window** (`single.rs`): Explorer starts one process per selected item. Each start with paths first tries
+  to hand them to a running copy over TCP 127.0.0.1:47613 (47614 for the basic build): text protocol, a magic
+  line, `open\t<path>` lines, optional `focus\t<path>`, `end`; the receiver answers `OK`. With no answer it
+  tries to bind the port itself; several copies started at once race, the loser retries for up to 3 s. A copy
+  that cannot forward or bind opens its own window. Starts with no paths, `--new-window`, `--screenshot`,
+  `--pick` or any `--test-*` never forward. The receiving window un-minimises and takes focus.
+- **Focus**: after each scan batch the series holding the clicked file is put in the active pane at that image;
+  the request is dropped once scanning ends.
+- **Time line** (`app/nav.rs`, default view of the left panel): every study of every "patient" in one list,
+  newest first (date, then time), grouped by year, with the interval to the study above. Everything opened is
+  treated as one person (hospitals give different patient IDs). A red warning when names or birth dates differ,
+  yellow when only IDs differ; the hover lists them. Hospital = InstitutionName (0008,0080), now kept on `Study`
+  (first non-empty value); each hospital gets a colour from a fixed 8-colour list in order of first appearance.
+  Filters: hospital, modality. Only the newest study and the one on screen start expanded. Series right-click
+  "옆 칸에 열기" puts the series in the other pane (1×2 when the layout has one pane) for date comparison.
+- **Version**: window title "DICOM 뷰어 x.y.z". `build.rs` now also embeds the icon and VERSIONINFO with the
+  Windows SDK `rc.exe` on the MSVC toolchain (before, only windres on GNU), so Explorer › Properties shows it.

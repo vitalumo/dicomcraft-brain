@@ -125,22 +125,42 @@ Section ".dcm 파일 '연결 프로그램'에 추가" SecAssoc
   ; Adds the viewer to "Open with" for .dcm without taking over the existing default program.
   WriteRegStr HKLM "Software\Classes\${APPKEY}.dcm" "" "DICOM 영상"
   WriteRegStr HKLM "Software\Classes\${APPKEY}.dcm\DefaultIcon" "" "$INSTDIR\app.ico"
-  WriteRegStr HKLM "Software\Classes\${APPKEY}.dcm\shell\open\command" "" '"$INSTDIR\${EXE}" "%1"'
+  WriteRegStr HKLM "Software\Classes\${APPKEY}.dcm\shell\open\command" "" '"$INSTDIR\${EXE}" --folder-of "%1"'
   WriteRegStr HKLM "Software\Classes\.dcm\OpenWithProgids" "${APPKEY}.dcm" ""
-  WriteRegStr HKLM "Software\Classes\Applications\${EXE}\shell\open\command" "" '"$INSTDIR\${EXE}" "%1"'
+  WriteRegStr HKLM "Software\Classes\Applications\${EXE}\shell\open\command" "" '"$INSTDIR\${EXE}" --folder-of "%1"'
   WriteRegStr HKLM "Software\Classes\Applications\${EXE}\SupportedTypes" ".dcm" ""
+  System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'
+SectionEnd
+
+Section "탐색기 오른쪽 클릭 메뉴 'DICOM 뷰어로 열기'" SecMenu
+  ; Folder: reads every DICOM file inside (sub-folders too).
+  WriteRegStr HKLM "Software\Classes\Directory\shell\${APPKEY}" "" "DICOM 뷰어로 열기"
+  WriteRegStr HKLM "Software\Classes\Directory\shell\${APPKEY}" "Icon" "$INSTDIR\app.ico"
+  WriteRegStr HKLM "Software\Classes\Directory\shell\${APPKEY}" "MultiSelectModel" "Player"
+  WriteRegStr HKLM "Software\Classes\Directory\shell\${APPKEY}\command" "" '"$INSTDIR\${EXE}" "%1"'
+  ; Empty space inside an open folder: that folder.
+  WriteRegStr HKLM "Software\Classes\Directory\Background\shell\${APPKEY}" "" "이 폴더를 DICOM 뷰어로 열기"
+  WriteRegStr HKLM "Software\Classes\Directory\Background\shell\${APPKEY}" "Icon" "$INSTDIR\app.ico"
+  WriteRegStr HKLM "Software\Classes\Directory\Background\shell\${APPKEY}\command" "" '"$INSTDIR\${EXE}" "%V"'
+  ; Any file (DICOM files often have no extension): the file plus every DICOM file beside it.
+  WriteRegStr HKLM "Software\Classes\*\shell\${APPKEY}" "" "DICOM 뷰어로 열기 (폴더 전체)"
+  WriteRegStr HKLM "Software\Classes\*\shell\${APPKEY}" "Icon" "$INSTDIR\app.ico"
+  WriteRegStr HKLM "Software\Classes\*\shell\${APPKEY}" "MultiSelectModel" "Player"
+  WriteRegStr HKLM "Software\Classes\*\shell\${APPKEY}\command" "" '"$INSTDIR\${EXE}" --folder-of "%1"'
   System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'
 SectionEnd
 
 LangString DESC_MAIN 1042 "뷰어 본체 (필수). 분석 모듈(컬러 맵·정량 패널, 연구용)이 들어 있으며 보기 메뉴에서 끌 수 있습니다."
 LangString DESC_BASIC 1042 "분석 모듈을 아예 빼고 만든 기본 뷰어를 함께 설치합니다 (일반 PACS 뷰어 기능만)."
 LangString DESC_DESKTOP 1042 "바탕 화면에 바로 가기를 만듭니다."
+LangString DESC_MENU 1042 "탐색기에서 폴더나 DICOM 파일을 오른쪽 클릭 > [DICOM 뷰어로 열기]로 그 폴더의 영상을 모두 읽습니다. 여러 개를 고르거나 다시 열면 이미 열린 창에 함께 모입니다."
 LangString DESC_ASSOC 1042 "탐색기에서 .dcm 파일을 오른쪽 클릭 > 연결 프로그램에 이 뷰어가 나오게 합니다. 기존 기본 프로그램은 바꾸지 않습니다."
 !insertmacro MUI_FUNCTION_DESCRIPTION_BEGIN
   !insertmacro MUI_DESCRIPTION_TEXT ${SecMain} $(DESC_MAIN)
   !insertmacro MUI_DESCRIPTION_TEXT ${SecBasic} $(DESC_BASIC)
   !insertmacro MUI_DESCRIPTION_TEXT ${SecDesktop} $(DESC_DESKTOP)
   !insertmacro MUI_DESCRIPTION_TEXT ${SecAssoc} $(DESC_ASSOC)
+  !insertmacro MUI_DESCRIPTION_TEXT ${SecMenu} $(DESC_MENU)
 !insertmacro MUI_FUNCTION_DESCRIPTION_END
 
 Section "Uninstall"
@@ -164,6 +184,9 @@ Section "Uninstall"
   DeleteRegValue HKLM "Software\Classes\.dcm\OpenWithProgids" "${APPKEY}.dcm"
   DeleteRegKey HKLM "Software\Classes\${APPKEY}.dcm"
   DeleteRegKey HKLM "Software\Classes\Applications\${EXE}"
+  DeleteRegKey HKLM "Software\Classes\Directory\shell\${APPKEY}"
+  DeleteRegKey HKLM "Software\Classes\Directory\Background\shell\${APPKEY}"
+  DeleteRegKey HKLM "Software\Classes\*\shell\${APPKEY}"
   DeleteRegKey HKLM "${UNINST_KEY}"
   DeleteRegKey HKLM "Software\${APPKEY}"
   System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'

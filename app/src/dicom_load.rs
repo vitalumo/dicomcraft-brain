@@ -35,6 +35,8 @@ pub struct Header {
     pub study_date: String,
     pub study_time: String,
     pub study_desc: String,
+    /// hospital that made the study (0008,0080)
+    pub institution: String,
     pub modality: String,
     pub series_uid: String,
     pub series_number: Option<i64>,
@@ -388,6 +390,7 @@ pub fn read_header(path: &Path) -> LoadResult<Header> {
         study_date: get_str(o, tags::STUDY_DATE).unwrap_or_default(),
         study_time: get_str(o, tags::STUDY_TIME).unwrap_or_default(),
         study_desc: get_str(o, tags::STUDY_DESCRIPTION).unwrap_or_default(),
+        institution: get_str(o, tags::INSTITUTION_NAME).map(|s| s.trim().to_string()).unwrap_or_default(),
         modality: get_str(o, tags::MODALITY).unwrap_or_default(),
         series_uid: get_str(o, tags::SERIES_INSTANCE_UID).unwrap_or_default(),
         series_number: get_int(o, tags::SERIES_NUMBER),
