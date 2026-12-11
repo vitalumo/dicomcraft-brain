@@ -36,7 +36,7 @@ pub(super) enum RibbonTab {
     Infarct,
     /// MRI axial / coronal / sagittal side by side, one 3-D point marked on all
     Mri3d,
-    /// CT spine: cancellous bone HU of the vertebral bodies, fracture / fixation risk
+    /// CT bone: cancellous bone HU heat map on every CT image, vertebral bodies measured, fracture / fixation risk
     SpineHu,
 }
 
@@ -55,7 +55,7 @@ impl RibbonTab {
             RibbonTab::Fracture => "Fracture",
             RibbonTab::Infarct => "Infarct (DWI)",
             RibbonTab::Mri3d => "MRI 3D",
-            RibbonTab::SpineHu => "CT Spine",
+            RibbonTab::SpineHu => "CT Bone",
             RibbonTab::View => "보기",
         }
     }
@@ -256,7 +256,7 @@ impl ViewerApp {
                     RibbonTab::Cta => r.on_hover_text("CT 혈관조영: 머리·목·몸통·다리 어디든 ROI로 잘라 MIP/3D로 보고, 혈관 단면 지름·협착을 잽니다"),
                     RibbonTab::Mri3d => r.on_hover_text("MRI 축상·관상·시상(T1/T2)을 2×2로 놓고, 한 곳을 누르면 나머지 창이 같은 3D 위치로 이동해 마커로 표시"),
                     RibbonTab::Infarct => r.on_hover_text("뇌 MRI 확산 강조 영상(DWI)과 ADC로 급성 경색(확산 제한)을 자동으로 찾고, 누른 위치가 경색인지 판정"),
-                    RibbonTab::SpineHu => r.on_hover_text("CT 척추 골질: 척추체 해면골 HU를 자동으로 재어 골다공증·골절 위험과 수술(PJK·케이지 침강·나사 풀림) 위험을 색 띠와 열지도로 표시"),
+                    RibbonTab::SpineHu => r.on_hover_text("CT 뼈 골질: 보이는 모든 CT 영상(축상·시상·관상)의 모든 뼈 해면골 HU를 열지도로 칠하고, 척추체는 레벨별로 재어 골다공증·골절 위험과 수술(PJK·케이지 침강·나사 풀림) 위험을 색 띠로 표시"),
                     RibbonTab::Brain => r.on_hover_text("머리 CT: 뇌 부피·BPF, 뇌실(Evans index 자동), 수두증·위축을 문헌 기준과 비교"),
                     RibbonTab::Xray => r.on_hover_text("서서 찍은 AP·Lateral X-ray: 골두·척추체 측정, 골반 지표, 3D 모형"),
                     RibbonTab::Multi => r.on_hover_text("PDFF·R2*·T1·T2를 함께 써서 근육·지방·부종·뼈를 자동 분류하고 ROI 초안을 만듭니다"),
@@ -1153,8 +1153,8 @@ impl ViewerApp {
 
     fn ribbon_spinehu(&mut self, ui: &mut Ui) {
         let ct = self.active_is_ct();
-        group(ui, "척추 골질 (HU)", |ui| {
-            if big_ex(ui, "▤", "골질 분석\n실행", self.fracture.busy(), ct, "지금 창의 축상 CT 시리즈를 읽어 척추체마다 해면골 HU를 잽니다 (Fracture 탭과 같은 척추 검출 사용)").clicked() {
+        group(ui, "뼈 골질 (HU)", |ui| {
+            if big_ex(ui, "▤", "척추체\n분석", self.fracture.busy(), ct, "지금 창의 축상 CT 시리즈를 읽어 척추체마다 레벨별 해면골 HU를 잽니다 (Fracture 탭과 같은 척추 검출 사용). 영상 위 열지도는 이 분석 없이도 모든 CT 영상에 나옵니다").clicked() {
                 let vi = self.active;
                 self.fracture_start(vi);
             }
@@ -1163,7 +1163,7 @@ impl ViewerApp {
                 self.panel_ctx = PanelCtx::SpineHu;
             }
             column(ui, |ui| {
-                ui.checkbox(&mut self.spinehu.overlay, "축상 영상에 열지도");
+                ui.checkbox(&mut self.spinehu.overlay, "영상에 열지도 (모든 면)");
                 ui.horizontal(|ui| {
                     ui.label(RichText::new("진하기").small());
                     ui.add(egui::Slider::new(&mut self.spinehu.alpha, 0.15..=1.0).show_value(false));

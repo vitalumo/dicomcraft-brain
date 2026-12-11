@@ -726,3 +726,28 @@ MRI 3D tab (`app/loc3d.rs`, plain viewer too):
 - Check: `DV_TEST_SERIES=... DV_TEST_SPINE_TOP=T7 DV_TEST_SPINE_SEL=12 DV_TEST_SPINE_UIV=10 dicom-viewer <folder>
   --test-spinehu --screenshot out.png` (prints each body's HU). On a 100 kVp abdomen CT (PRE phase, 56 y M):
   15 bodies 251–359 HU, all "normal"; the last (sacral) body is dropped as not bone.
+
+## CT Bone tab: cancellous heat map on every CT image, any plane (round 29, 1.14.0)
+
+- **Renamed** "CT Spine" → "CT Bone" (still `RibbonTab::SpineHu`, stored as 13; `--tab bone` or `--tab spinehu`).
+  The vertebral analysis (gauge, curved sagittal, table, UIV) is unchanged; the run starts by itself on entering
+  the tab only when the active pane is an axial, non-curved series.
+- **Heat map** (`bonemap.rs`, rules only): every CT pane, any plane, each image read on its own (no volume, no
+  reformat), cached per image (`SpineHuState::cache`, ≤ 48), one texture per pane. Steps: cortex ≥ 200 HU
+  (osteoporotic endplates on a 2 mm-slice reformat are 210–250 HU), closed 1.5 mm; insides = holes of that mask
+  plus points where ≥ 13 of 16 rays (≤ 40 mm, 1.5 mm grid) hit cortex and ≥ 75 % of the hits are one bone
+  (bones told apart on the cortex closed with 2 mm, pieces < 5 mm² passed through) — needed because the
+  basivertebral foramen leaves the axial ring of a body open. Dropped insides: gas > 30 %, median < 0 HU (fatty
+  marrow, sacral canal), inscribed radius > 35 mm, > 6 cm² and > 60 % in 10–55 HU (brain), a band < 3 mm wide and
+  over 8× as long (narrow disc / joint), median < 40 HU with walls > 5 mm (spinal canal, skull). A bone piece is
+  kept when its rim (outer 1.5 mm) is ≥ 20 HU above the median of its inside (a contrast vessel has a darker rim).
+  Coloured: ≥ 2 mm in from the bone's edge, not next to a pixel ≥ 800 HU, local mean (~1.5 mm, ≥ 3×3) in
+  −200…600 HU, same `heat_rgb` colours. Each bone ≥ 150 mm² gets its mean (core ≥ 4 mm in when that is ≥ 30 % of
+  it); hover gives the pixel and bone values. On the axial slices of the analysed spine series the body's ROI and
+  label are drawn as before (its own generic label is left out).
+- Speed (512 × 512, 0.27 mm): ~50 ms an image; 512 × 1031 reformat ~120 ms.
+- Known misses: a narrow degenerated disc whose endplates touch is painted; bones whose cortex breaks into many
+  pieces (dense, patchy bodies on an oblique reformat) are painted only in part; a calcified vessel ring with
+  plain blood inside can be painted.
+- Check: `cargo test bonemap` (synthetic ring); real cuts: `DV_BONE_RAW=<f32 HU file> DV_BONE_W=<width>
+  DV_BONE_SP=<mm> cargo test --release raw_cut -- --ignored --nocapture` writes `<file>.ppm`.

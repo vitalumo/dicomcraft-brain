@@ -1,11 +1,14 @@
-//! CT Spine tab (analysis module): bone quality of the vertebral bodies from CT attenuation.
-//! The spine is found once (`crate::spine`, shared with the Fracture tab); the cancellous HU of
-//! every body comes from `crate::bonehu`. Shown as a colour gauge (fracture risk zones from the
-//! literature), a heat map over the curved sagittal reformat and over the axial slices, and a
-//! table with the surgical (PJK, cage, screw) thresholds.
+//! CT Bone tab (analysis module): bone quality from CT attenuation.
+//! On every CT image shown (axial, sagittal, coronal — each image read on its own,
+//! `crate::bonemap`) the cancellous bone of every bone is painted with the HU heat colours.
+//! The vertebral bodies are also measured the clinical way: the spine is found once
+//! (`crate::spine`, shared with the Fracture tab) and the cancellous HU of every body comes from
+//! `crate::bonehu`. Shown as a colour gauge (fracture risk zones from the literature), a heat map
+//! over the curved sagittal reformat, and a table with the surgical (PJK, cage, screw) thresholds.
 
 use super::*;
 use crate::bonehu::{self, VertHu, SURG_FLAGS, ZONES};
+use crate::bonemap::{self, SliceBone};
 
 const GAUGE_MAX: f64 = 300.0;
 
@@ -22,7 +25,10 @@ pub struct SpineHuState {
     pub uiv: Option<usize>,
     pub test: bool,
     sag_tex: Option<(u64, egui::TextureHandle, egui::TextureHandle)>,
-    ax_tex: Option<((ImgKey, usize, u32), egui::TextureHandle, [Pos2; 2])>,
+    /// per image: the cancellous bone found on it
+    cache: RefCell<HashMap<AKey, Rc<SliceBone>>>,
+    /// per pane: heat texture and its signature
+    tex: HashMap<usize, (u64, egui::TextureHandle)>,
 }
 
 impl SpineHuState {
@@ -31,7 +37,7 @@ impl SpineHuState {
     }
     pub fn reset_textures(&mut self) {
         self.sag_tex = None;
-        self.ax_tex = None;
+        self.tex.clear();
         self.sel = None;
         self.uiv = None;
     }
@@ -146,153 +152,218 @@ impl ViewerApp {
         let vi = self.active;
         let uid = self.views[vi].series_uid.clone();
         let have = self.fracture.run.as_ref().map(|r| Some(r.uid.clone()) == uid).unwrap_or(false);
+        // the vertebral run needs an axial stack; a sagittal / coronal pane still gets the heat map
+        let v = &self.views[vi];
+        let axial = v.geoms.get(v.index).copied().flatten().map(|g| g.normal()[2].abs() >= 0.8).unwrap_or(false);
+        let t = v.title.to_ascii_uppercase();
+        if !axial || t.contains("CURVED") || t.contains("CPR") {
+            return;
+        }
         if !have && !self.fracture.busy() {
             self.fracture_start(vi);
         }
     }
 
+    /// The heat map is drawn on every CT pane (any plane) while the CT Bone tab is open.
     pub(super) fn spinehu_overlay_on(&self, vi: usize) -> bool {
-        self.analysis() && self.ribbon_tab == RibbonTab::SpineHu && self.spinehu.overlay && self.fracture.run.as_ref().map(|r| self.views[vi].series_uid.as_deref() == Some(r.uid.as_str())).unwrap_or(false)
+        let v = &self.views[vi];
+        self.analysis() && self.ribbon_tab == RibbonTab::SpineHu && self.spinehu.overlay && (v.kind == MapKind::Ct || v.modality == "CT")
     }
 
-    /// Heat map of the cancellous bone of the body on the shown axial slice, its ROI and value,
-    /// and a small gauge in the corner of the pane.
+    /// The run of the vertebral analysis when it is of the series of pane `vi`.
+    fn spinehu_run_here(&self, vi: usize) -> bool {
+        self.fracture.run.as_ref().map(|r| self.views[vi].series_uid.as_deref() == Some(r.uid.as_str())).unwrap_or(false)
+    }
+
+    /// Cancellous bone of the image shown in pane `vi`, read from that image alone
+    /// (`crate::bonemap`), cached per image. None while the image loads.
+    pub(super) fn bone_slice(&self, vi: usize) -> Option<Rc<SliceBone>> {
+        let key = self.views[vi].current()?.clone();
+        if let Some(r) = self.spinehu.cache.borrow().get(&key) {
+            return Some(r.clone());
+        }
+        let Entry::Ready(img) = self.dec.get(&key.0, false) else { return None };
+        let f = img.frames.get((key.1 as usize).min(img.frames.len().checked_sub(1)?))?;
+        let Pixels::Mono(px) = &f.pixels else { return None };
+        let sp = match self.views[vi].geoms.get(self.views[vi].index).copied().flatten() {
+            Some(g) if g.col_sp > 0.0 && g.row_sp > 0.0 => (g.col_sp + g.row_sp) / 2.0,
+            _ => 0.7,
+        };
+        let r = Rc::new(bonemap::slice_bone(px, f.width as usize, f.height as usize, sp));
+        let mut c = self.spinehu.cache.borrow_mut();
+        if c.len() > 48 {
+            c.clear();
+        }
+        c.insert(key, r.clone());
+        Some(r)
+    }
+
+    pub(super) fn spinehu_hover(&self, vi: usize, ip: Pos2) -> Option<String> {
+        let sb = self.bone_slice(vi)?;
+        let (x, y) = (ip.x.floor() as i64, ip.y.floor() as i64);
+        if x < 0 || y < 0 || x >= sb.w as i64 || y >= sb.h as i64 {
+            return None;
+        }
+        let i = y as usize * sb.w + x as usize;
+        let k = sb.comp[i] as usize;
+        if k == 0 {
+            return None;
+        }
+        let shift = self.spinehu_shift();
+        let v = sb.hu[i] as f64 - shift;
+        let m = sb.bones[k - 1].mean - shift;
+        Some(format!("해면골 {v:.0} HU (1.5 mm 평균) · 이 뼈 평균 {m:.0} HU — {}", ZONES[bonehu::zone_of(m)].ko))
+    }
+
+    /// Heat map of the cancellous bone of every bone on the shown image (any plane, the image read
+    /// on its own), the mean HU of each large bone, a small gauge in the pane; on the axial slices
+    /// of the analysed spine series also the measured ROI of the vertebral body.
     pub(super) fn draw_spinehu_overlay(&mut self, ui: &egui::Ui, vi: usize, rect: Rect) {
-        let Some(run) = &self.fracture.run else { return };
-        let idx = self.views[vi].index;
-        let Some(key) = self.views[vi].current().cloned() else { return };
         let painter = ui.painter_at(rect);
-        let corner_gauge = |_ui: &egui::Ui, marks: Vec<(f64, String)>| {
+        let corner_gauge = |marks: Vec<(f64, String)>| {
             let w = (rect.width() * 0.42).clamp(160.0, 300.0);
             // bottom centre: the corners hold the pane's text
             let r = Rect::from_min_size(Pos2::new(rect.center().x - w / 2.0, rect.bottom() - 54.0), Vec2::new(w, 46.0));
             painter.rect_filled(r.expand(4.0), 4.0, Color32::from_black_alpha(170));
-            painter.text(r.left_top(), Align2::LEFT_TOP, "척추 해면골 HU · 골절 위험", FontId::proportional(11.0), Color32::from_gray(220));
+            painter.text(r.left_top(), Align2::LEFT_TOP, "해면골 HU · 골절 위험 (척추 L1 기준)", FontId::proportional(11.0), Color32::from_gray(220));
             gauge_paint(&painter, Rect::from_min_size(r.min + Vec2::new(0.0, 16.0), Vec2::new(w, 14.0)), &marks, false);
             let mut lo = 0.0;
-            for z in ZONES.iter() {
+            for (i, z) in ZONES.iter().enumerate() {
                 let hi = z.upto.min(GAUGE_MAX);
                 let x = r.left() + (((lo + hi) / 2.0) / GAUGE_MAX) as f32 * w;
-                painter.text(Pos2::new(x, r.bottom() - 4.0), Align2::CENTER_BOTTOM, ["<50", "<90", "<110", "<160", "≥160"][ZONES.iter().position(|q| q.key == z.key).unwrap_or(0)], FontId::proportional(9.5), c32(z.rgb));
+                painter.text(Pos2::new(x, r.bottom() - 4.0), Align2::CENTER_BOTTOM, ["<50", "<90", "<110", "<160", "≥160"][i], FontId::proportional(9.5), c32(z.rgb));
                 lo = hi;
             }
         };
-        let Some(z) = run.order.iter().position(|s| *s == idx) else {
-            corner_gauge(ui, vec![]);
+        let Some(sb) = self.bone_slice(vi) else {
+            ui.ctx().request_repaint_after(std::time::Duration::from_millis(120));
+            corner_gauge(vec![]);
             return;
         };
-        let Some(row) = run.res.row_slice.iter().position(|r| *r == z) else { return };
-        let rowf = row as f64;
-        let Some(k) = run.bone.iter().position(|b| rowf >= b.end_rows.0 && rowf <= b.end_rows.1) else {
-            corner_gauge(ui, vec![]);
-            shadow_text(&painter, rect.left_top() + Vec2::new(10.0, 28.0), Align2::LEFT_TOP, "디스크 또는 척추체 범위 밖", 13.0, Color32::from_gray(180));
-            return;
-        };
-        let b: VertHu = run.bone[k].clone();
-        let (post, lat, sp) = (run.post, run.lat, run.sp);
-        let c = run.res.centre[row];
-        let (mx, my) = (c.0 + b.t_mid * post.0, c.1 + b.t_mid * post.1);
-        let (iw, ih) = match self.dec.get(&key.0, false) {
-            Entry::Ready(img) if !img.frames.is_empty() => {
-                let f = &img.frames[(key.1 as usize).min(img.frames.len() - 1)];
-                (f.width as u32, f.height as u32)
-            }
-            _ => return,
-        };
-        // build (or reuse) the heat texture of this slice
+        let shift = self.spinehu_shift();
         let alpha = (self.spinehu.alpha.clamp(0.0, 1.0) * 255.0) as u8;
-        let sig = (key.0.clone(), idx, alpha as u32);
-        let have = self.spinehu.ax_tex.as_ref().map(|t| t.0 == sig).unwrap_or(false);
-        if !have {
-            if let Entry::Ready(img) = self.dec.get(&key.0, false) {
-                let f = &img.frames[(key.1 as usize).min(img.frames.len() - 1)];
-                if let Pixels::Mono(px) = &f.pixels {
-                    let (w, h) = (f.width as usize, f.height as usize);
-                    let rad = b.in_ap.max(b.in_lat) + 2.0;
-                    let x0 = ((mx - rad) / sp.0).floor().max(0.0) as usize;
-                    let x1 = (((mx + rad) / sp.0).ceil() as usize).min(w);
-                    let y0 = ((my - rad) / sp.1).floor().max(0.0) as usize;
-                    let y1 = (((my + rad) / sp.1).ceil() as usize).min(h);
-                    if x1 > x0 + 2 && y1 > y0 + 2 {
-                        let (bw, bh) = (x1 - x0, y1 - y0);
-                        let mut pix = vec![Color32::TRANSPARENT; bw * bh];
-                        for y in y0..y1 {
-                            for x in x0..x1 {
-                                let (dx, dy) = ((x as f64 + 0.5) * sp.0 - mx, (y as f64 + 0.5) * sp.1 - my);
-                                let (ta, tl) = (dx * post.0 + dy * post.1, dx * lat.0 + dy * lat.1);
-                                if (ta / b.in_ap).powi(2) + (tl / b.in_lat).powi(2) > 1.0 {
-                                    continue;
-                                }
-                                // 3×3 mean against the pixel noise
-                                let (mut s, mut m) = (0.0f32, 0.0f32);
-                                for yy in y.saturating_sub(1)..(y + 2).min(h) {
-                                    for xx in x.saturating_sub(1)..(x + 2).min(w) {
-                                        s += px[yy * w + xx];
-                                        m += 1.0;
-                                    }
-                                }
-                                let hu = (s / m) as f64 - self.spinehu_shift();
-                                if !(-200.0..=600.0).contains(&hu) {
-                                    continue;
-                                }
-                                let (r, g, bl) = bonehu::heat_rgb(hu);
-                                pix[(y - y0) * bw + (x - x0)] = Color32::from_rgba_unmultiplied(r, g, bl, alpha);
-                            }
-                        }
-                        let tex = ui.ctx().load_texture("spinehu-ax", ColorImage { size: [bw, bh], pixels: pix }, TextureOptions::NEAREST);
-                        self.spinehu.ax_tex = Some((sig, tex, [Pos2::new(x0 as f32, y0 as f32), Pos2::new(x1 as f32, y1 as f32)]));
+        let sig = {
+            let mut hs = std::collections::hash_map::DefaultHasher::new();
+            (Rc::as_ptr(&sb) as usize, alpha, shift.to_bits()).hash(&mut hs);
+            hs.finish()
+        };
+        if self.spinehu.tex.get(&vi).map(|t| t.0) != Some(sig) {
+            let pixels: Vec<Color32> = sb
+                .comp
+                .iter()
+                .zip(&sb.hu)
+                .map(|(k, hu)| {
+                    if *k == 0 {
+                        Color32::TRANSPARENT
+                    } else {
+                        let (r, g, b) = bonehu::heat_rgb(*hu as f64 - shift);
+                        Color32::from_rgba_unmultiplied(r, g, b, alpha)
                     }
+                })
+                .collect();
+            let ci = ColorImage { size: [sb.w, sb.h], pixels };
+            match self.spinehu.tex.get_mut(&vi) {
+                Some(t) => {
+                    t.1.set(ci, TextureOptions::NEAREST);
+                    t.0 = sig;
+                }
+                None => {
+                    let t = ui.ctx().load_texture(format!("bonehu-{vi}"), ci, TextureOptions::NEAREST);
+                    self.spinehu.tex.insert(vi, (sig, t));
                 }
             }
         }
+        let (iw, ih) = (sb.w as u32, sb.h as u32);
         let disp = self.display_rect(vi, rect, iw, ih);
-        let to_s = |ip: Pos2| self.image_to_screen(vi, disp, ip, iw, ih);
-        if let Some((_, tex, [a, bb])) = &self.spinehu.ax_tex {
+        if let Some((_, tex)) = self.spinehu.tex.get(&vi) {
             // a mesh so rotation / flips of the pane carry over
             let mut mesh = egui::Mesh::with_texture(tex.id());
-            let corners = [(Pos2::new(a.x, a.y), Pos2::new(0.0, 0.0)), (Pos2::new(bb.x, a.y), Pos2::new(1.0, 0.0)), (Pos2::new(bb.x, bb.y), Pos2::new(1.0, 1.0)), (Pos2::new(a.x, bb.y), Pos2::new(0.0, 1.0))];
-            for (ip, uv) in corners {
-                mesh.vertices.push(egui::epaint::Vertex { pos: to_s(ip), uv, color: Color32::WHITE });
+            for d in [Pos2::new(0.0, 0.0), Pos2::new(1.0, 0.0), Pos2::new(1.0, 1.0), Pos2::new(0.0, 1.0)] {
+                let pos = Pos2::new(disp.min.x + d.x * disp.width(), disp.min.y + d.y * disp.height());
+                mesh.vertices.push(egui::epaint::Vertex { pos, uv: self.display_to_uv(vi, d), color: Color32::WHITE });
             }
             mesh.indices.extend_from_slice(&[0, 1, 2, 0, 2, 3]);
             painter.add(egui::Shape::mesh(mesh));
         }
-        // ROI ellipse: solid on the three measured slices, dotted elsewhere
-        let roi = b.rois.iter().min_by_key(|r| (r.row as isize - row as isize).abs()).copied().unwrap_or_default();
-        let on_roi = b.rois.iter().any(|r| r.row == row);
-        let (cx, cy) = (c.0 + (roi.cx - run.res.centre[roi.row].0), c.1 + (roi.cy - run.res.centre[roi.row].1));
-        let pts: Vec<Pos2> = (0..48)
-            .map(|i| {
-                let t = i as f64 / 48.0 * std::f64::consts::TAU;
-                let (ea, el) = (roi.a_ap * t.cos(), roi.a_lat * t.sin());
-                let (x, y) = (cx + ea * post.0 + el * lat.0, cy + ea * post.1 + el * lat.1);
-                to_s(Pos2::new((x / sp.0) as f32, (y / sp.1) as f32))
-            })
-            .collect();
-        if on_roi {
-            painter.add(egui::Shape::closed_line(pts.clone(), Stroke::new(1.8_f32, Color32::WHITE)));
-        } else {
-            for i in (0..pts.len()).step_by(2) {
-                painter.line_segment([pts[i], pts[(i + 1) % pts.len()]], Stroke::new(1.0_f32, Color32::from_white_alpha(170)));
+        let to_s = |ip: Pos2| self.image_to_screen(vi, disp, ip, iw, ih);
+        // the vertebral body of the spine analysis on this axial slice, if any
+        let mut skip: Option<u16> = None;
+        let mut marks: Vec<(f64, String)> = Vec::new();
+        if self.spinehu_run_here(vi) {
+            if let Some(run) = &self.fracture.run {
+                let idx = self.views[vi].index;
+                let row = run.order.iter().position(|s| *s == idx).and_then(|z| run.res.row_slice.iter().position(|r| *r == z));
+                let k = row.and_then(|row| run.bone.iter().position(|b| row as f64 >= b.end_rows.0 && row as f64 <= b.end_rows.1).map(|k| (row, k)));
+                if let Some((row, k)) = k {
+                    let b: VertHu = run.bone[k].clone();
+                    let (post, lat, sp) = (run.post, run.lat, run.sp);
+                    let c = run.res.centre[row];
+                    // ROI ellipse: solid on the three measured slices, dotted elsewhere
+                    let roi = b.rois.iter().min_by_key(|r| (r.row as isize - row as isize).abs()).copied().unwrap_or_default();
+                    let on_roi = b.rois.iter().any(|r| r.row == row);
+                    let (cx, cy) = (c.0 + (roi.cx - run.res.centre[roi.row].0), c.1 + (roi.cy - run.res.centre[roi.row].1));
+                    let (pcx, pcy) = ((cx / sp.0) as usize, (cy / sp.1) as usize);
+                    if pcx < sb.w && pcy < sb.h {
+                        skip = Some(sb.comp[pcy * sb.w + pcx]).filter(|k| *k != 0);
+                    }
+                    let pts: Vec<Pos2> = (0..48)
+                        .map(|i| {
+                            let t = i as f64 / 48.0 * std::f64::consts::TAU;
+                            let (ea, el) = (roi.a_ap * t.cos(), roi.a_lat * t.sin());
+                            let (x, y) = (cx + ea * post.0 + el * lat.0, cy + ea * post.1 + el * lat.1);
+                            to_s(Pos2::new((x / sp.0) as f32, (y / sp.1) as f32))
+                        })
+                        .collect();
+                    if on_roi {
+                        painter.add(egui::Shape::closed_line(pts.clone(), Stroke::new(1.8_f32, Color32::WHITE)));
+                    } else {
+                        for i in (0..pts.len()).step_by(2) {
+                            painter.line_segment([pts[i], pts[(i + 1) % pts.len()]], Stroke::new(1.0_f32, Color32::from_white_alpha(170)));
+                        }
+                    }
+                    let v = b.mean - shift;
+                    if v.is_finite() {
+                        let zc = c32(ZONES[bonehu::zone_of(v)].rgb);
+                        let top = pts.iter().fold(Pos2::new(f32::MAX, f32::MAX), |a, p| if p.y < a.y { *p } else { a });
+                        let name = self.fracture_name(k);
+                        shadow_text(&painter, top + Vec2::new(0.0, -10.0), Align2::CENTER_BOTTOM, &format!("{name}  {v:.0} HU"), 15.0, zc);
+                        shadow_text(&painter, top + Vec2::new(0.0, -28.0), Align2::CENTER_BOTTOM, ZONES[bonehu::zone_of(v)].plain, 12.0, zc);
+                        if on_roi {
+                            shadow_text(&painter, pts[0] + Vec2::new(8.0, 0.0), Align2::LEFT_CENTER, &format!("ROI {:.0} HU", roi.mean - shift), 11.0, Color32::WHITE);
+                        }
+                        marks.push((v, name));
+                    }
+                }
             }
         }
-        let v = b.mean - self.spinehu_shift();
-        let zc = c32(ZONES[bonehu::zone_of(v)].rgb);
-        let top = pts.iter().fold(Pos2::new(f32::MAX, f32::MAX), |a, p| if p.y < a.y { *p } else { a });
-        let name = self.fracture_name(k);
-        shadow_text(&painter, top + Vec2::new(0.0, -10.0), Align2::CENTER_BOTTOM, &format!("{name}  {v:.0} HU"), 15.0, zc);
-        shadow_text(&painter, top + Vec2::new(0.0, -28.0), Align2::CENTER_BOTTOM, ZONES[bonehu::zone_of(v)].plain, 12.0, zc);
-        if on_roi {
-            shadow_text(&painter, pts[0] + Vec2::new(8.0, 0.0), Align2::LEFT_CENTER, &format!("ROI {:.0} HU", roi.mean - self.spinehu_shift()), 11.0, Color32::WHITE);
+        // mean HU of every large bone on this image, largest first
+        let mut order: Vec<usize> = (0..sb.bones.len()).filter(|k| sb.bones[*k].area_mm2 >= 150.0 && sb.bones[*k].mean.is_finite() && skip != Some(*k as u16 + 1)).collect();
+        order.sort_by(|a, b| sb.bones[*b].area_mm2.partial_cmp(&sb.bones[*a].area_mm2).unwrap_or(std::cmp::Ordering::Equal));
+        let mut placed: Vec<Rect> = Vec::new();
+        for k in order.into_iter().take(10) {
+            let b = &sb.bones[k];
+            let v = b.mean - shift;
+            let p = to_s(Pos2::new(b.top.0 + 0.5, b.top.1)) + Vec2::new(0.0, -6.0);
+            let r = Rect::from_center_size(p - Vec2::new(0.0, 7.0), Vec2::new(64.0, 15.0));
+            if placed.iter().any(|q| q.intersects(r)) || !rect.contains(p) {
+                continue;
+            }
+            placed.push(r);
+            shadow_text(&painter, p, Align2::CENTER_BOTTOM, &format!("{v:.0} HU"), 12.5, c32(ZONES[bonehu::zone_of(v)].rgb));
         }
-        corner_gauge(ui, vec![(v, name)]);
+        if marks.is_empty() {
+            if let Some(b) = sb.bones.iter().filter(|b| b.mean.is_finite()).max_by(|a, b| a.area_mm2.partial_cmp(&b.area_mm2).unwrap_or(std::cmp::Ordering::Equal)) {
+                marks.push((b.mean - shift, String::new()));
+            }
+        }
+        corner_gauge(marks);
     }
 
     pub(super) fn spinehu_panel(&mut self, ui: &mut egui::Ui) {
-        ui.heading("CT Spine — 척추 골질 (HU) · 골절 위험");
-        ui.label(RichText::new("척추체 속 해면골(cancellous bone)의 CT 값(HU)으로 골밀도와 골절·수술 후 합병증 위험을 문헌 기준에 맞춰 색으로 보여 줍니다. 연구용 — DXA 골밀도 검사와 판독을 대신하지 않습니다.").small().color(Color32::from_rgb(255, 170, 90)));
+        ui.heading("CT Bone — 뼈 골질 (HU) · 골절 위험");
+        ui.label(RichText::new("뼈 속 해면골(cancellous bone)의 CT 값(HU)으로 골밀도와 골절·수술 후 합병증 위험을 문헌 기준에 맞춰 색으로 보여 줍니다. 열지도는 보이는 모든 CT 영상(축상·시상·관상)에서 그 영상 한 장만으로 모든 뼈에 칠합니다. 위험 띠는 척추(L1) 연구 기준이라 다른 뼈에서는 참고용입니다. 연구용 — DXA 골밀도 검사와 판독을 대신하지 않습니다.").small().color(Color32::from_rgb(255, 170, 90)));
         ui.horizontal(|ui| {
-            if ui.button("↻ 분석 실행").on_hover_text("지금 창의 축상 CT 시리즈 전체를 읽어 척추체를 찾고 해면골 HU를 잽니다").clicked() {
+            if ui.button("↻ 척추체 분석").on_hover_text("지금 창의 축상 CT 시리즈 전체를 읽어 척추체를 찾고 레벨별 해면골 HU를 잽니다 (열지도는 분석 없이도 모든 영상에 나옵니다)").clicked() {
                 let a = self.active;
                 self.fracture_start(a);
             }
@@ -311,7 +382,7 @@ impl ViewerApp {
             ui.label(RichText::new(&self.fracture.note).color(Color32::from_rgb(240, 170, 70)));
         }
         let Some(run) = &self.fracture.run else {
-            ui.label(RichText::new("척추가 들어 있는 CT(축상, 슬라이스 ≤ 3 mm 권장, 가능하면 조영제 없이 120 kVp)를 고르고 [분석 실행]을 누르세요.").weak());
+            ui.label(RichText::new("열지도는 지금 보이는 모든 CT 영상에 바로 나옵니다. 척추체 레벨별 값·수술 위험은 척추가 들어 있는 축상 CT(슬라이스 ≤ 3 mm 권장, 가능하면 조영제 없이 120 kVp)를 고르고 [척추체 분석]을 누르세요.").weak());
             return;
         };
         let res = run.res.clone();
@@ -343,7 +414,7 @@ impl ViewerApp {
             ui.label(RichText::new(format!("⚠ 조영 증강 CT로 보입니다 ({cn}). 조영제는 해면골 HU를 약 +11 HU 올립니다 (Pickhardt 2016).")).small().color(Color32::from_rgb(240, 190, 80)));
             if ui.checkbox(&mut self.spinehu.contrast_adj, "−11 HU 보정해서 보기").changed() {
                 self.spinehu.sag_tex = None;
-                self.spinehu.ax_tex = None;
+                self.spinehu.tex.clear();
             }
         }
         match kvp {
@@ -488,7 +559,8 @@ impl ViewerApp {
 • 척추체: Fracture 탭과 같은 자동 검출 (중심선·디스크·앞뒤 벽·종판).\n\
 • ROI: 축상 영상에서 해면골 안쪽 타원 (척추체 깊이·폭의 약 70 %, 피질 제외, 뒤쪽 정맥총을 피하려 앞쪽으로 약간 이동), 종판 사이 30·50·70 % 높이 세 장의 평균 — Yoshie 2023·Schreiber 2011 방식. Pickhardt 2013은 가운데 한 장. ROI 크기 50–200 mm²에서 값 차이 거의 없음 (Romme 2012).\n\
 • 600 HU 넘는 화소(골섬·경화·시멘트·금속)와 −200 HU 미만(가스)은 뺍니다.\n\
-• 열지도: 피질 2 mm 안쪽 해면골 화소마다 3×3 평균 HU를 같은 색 띠로 칠합니다. 시상면 그림은 중심선 따라 6 mm 두께 평균.\n\n\
+• 영상 위 열지도: 보이는 영상 한 장씩 따로 (축상·시상·관상 모두, 재구성 없음). 200 HU 넘는 피질을 1.5 mm로 닫아 둘러싸인 안쪽, 또는 16방향 중 13방향 이상이 40 mm 안에서 한 뼈의 피질에 닿는 곳(척추체 뒤벽 정맥 구멍처럼 틈이 있어도)을 뼈 속으로 보고, 뼈 사이 공간(척추관·두개강·골반강, 가스·지방이 대부분인 곳)은 뺍니다. 뼈 가장자리 2 mm 안쪽, 800 HU 넘는 피질 바로 옆은 빼고, 화소마다 약 1.5 mm 평균 HU를 같은 색 띠로 칠합니다. 큰 뼈에는 평균 HU(가장자리 4 mm 안쪽 중심부)를 적습니다.\n\
+• 시상면 그림(패널)은 척추 중심선 따라 6 mm 두께 평균.\n\n\
 위험 띠 (L1, 조영제 없음, 120 kVp)\n\
 • ≥ 160 HU 정상 가능성 높음 · 110–160 골감소 · ≤ 110 골다공증 (Pickhardt 2013 Ann Intern Med 158:588 — ≤160 민감도 90 %, ≤110 특이도 91 %, 135 균형점; 200 HU 넘으면 음성예측도 99 %).\n\
 • ≤ 90 HU 골절 위험 높음 (Graffy 2017 AJR: 중등도 이상 척추 골절의 최적 경계, 민감도 87 %·특이도 84 %; Lee 2018 JBMR: ≤90 HU면 골절 없는 기간 짧음). ≤ 50 HU에서 골절 유병률 49 %.\n\
@@ -500,6 +572,7 @@ impl ViewerApp {
 • 케이지 침강: 132 HU (Mi 2017, TLIF), 135 HU (Xi 2020, LLIF), 115–125 HU (Ran 2022, OLIF).\n\
 • 척추경 나사 풀림: 풀림군 107 vs 130 HU (Zou 2020), 116 vs 133 HU (Bredow 2016); 연구마다 110–130 HU.\n\n\
 한계\n\
+• 위험 띠는 척추(L1) 해면골 연구 기준입니다. 대퇴골·골반 등 다른 뼈는 정상값이 달라 색은 참고용입니다. 석회화된 혈관벽 고리 안(조영제 없는 혈액), 아주 좁아진 디스크·관절 틈(두 뼈가 맞닿은 곳)은 뼈처럼 칠해질 수 있고, 피질이 조각난 뼈는 일부만 칠해질 수 있습니다.\n\
 • HU는 장비·관전압·재구성 커널·보정 상태에 따라 달라지며(대부분 120 kVp 연구), 정량 CT(QCT)·DXA가 아닙니다. 압박골절·경화·종양·시멘트·금속이 있는 척추체는 값이 올라가 믿을 수 없습니다 (표에 ⚠). 레벨 이름은 자동이 아닙니다.",
             ).small());
         });

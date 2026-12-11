@@ -1440,6 +1440,7 @@ impl ViewerApp {
         }
         let tissue_blocked = self.analysis() && self.show_tissue && self.tissue_blocked(vi);
         let brain_on = self.brain_overlay_on(vi);
+        let bone_on = self.spinehu_overlay_on(vi);
         let tissue_blocked = tissue_blocked && !brain_on;
         let tissue_on = self.analysis() && self.show_tissue && !tissue_blocked && self.tissue_available(vi) && !brain_on;
         if brain_on {
@@ -1956,9 +1957,9 @@ impl ViewerApp {
             })
         });
 
-        let hover_val = if hema_on || tissue_on || multi_on || brain_on {
+        let hover_val = if hema_on || tissue_on || multi_on || brain_on || bone_on {
             let ip = resp.hover_pos().and_then(|p| self.screen_to_image(vi, img_rect, p, frame.width, frame.height));
-            let extra = ip.and_then(|ip| if multi_on { self.multi_hover(vi, ip) } else if hema_on { self.hema_hover(vi, ip) } else if brain_on { self.brain_hover(vi, ip) } else { self.tissue_hover(vi, ip) });
+            let extra = ip.and_then(|ip| if multi_on { self.multi_hover(vi, ip) } else if hema_on { self.hema_hover(vi, ip) } else if brain_on { self.brain_hover(vi, ip) } else if bone_on { self.spinehu_hover(vi, ip) } else { self.tissue_hover(vi, ip) });
             match (hover_val, extra) {
                 (Some(a), Some(b)) => Some(format!("{a}
 {b}")),

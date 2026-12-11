@@ -1,6 +1,6 @@
 [package]
 name = "dicom-viewer"
-version = "1.13.0"
+version = "1.14.0"
 edition = "2021"
 description = "DICOM viewer with an optional quantitative MRI analysis module"
 build = "build.rs"
