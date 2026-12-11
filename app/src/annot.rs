@@ -209,6 +209,8 @@ pub enum Role {
     Endplate,
     /// inner skull outline drawn on a head CT slice whose bone ring is open (CT Brain)
     Skull,
+    /// cancellous bone region whose HU is read against the fracture-risk zones (CT Bone)
+    Bone,
 }
 
 impl Role {
@@ -223,6 +225,7 @@ impl Role {
             Role::FemoralHead => "골두",
             Role::Endplate => "S1 상연",
             Role::Skull => "두개 안쪽 경계",
+            Role::Bone => "골질 ROI",
         }
     }
     pub fn color(self) -> Color32 {
@@ -236,6 +239,7 @@ impl Role {
             Role::FemoralHead => Color32::from_rgb(90, 220, 255),
             Role::Endplate => Color32::from_rgb(255, 120, 220),
             Role::Skull => Color32::from_rgb(255, 255, 255),
+            Role::Bone => Color32::from_rgb(255, 230, 90),
         }
     }
 }

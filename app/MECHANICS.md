@@ -751,3 +751,37 @@ MRI 3D tab (`app/loc3d.rs`, plain viewer too):
   plain blood inside can be painted.
 - Check: `cargo test bonemap` (synthetic ring); real cuts: `DV_BONE_RAW=<f32 HU file> DV_BONE_W=<width>
   DV_BONE_SP=<mm> cargo test --release raw_cut -- --ignored --nocapture` writes `<file>.ppm`.
+
+## CT Bone tab: reader-chosen points and Bone ROIs, evidence gauge, .BoneQuality files (round 30, 1.15.0)
+
+- **No automatic vertebra recognition in CT Bone.** The spine run, curved sagittal strip, level table and UIV
+  picker are gone from the tab; `bonehu::measure` / `VertHu` / `SURG_FLAGS` and the extra `SpineRun` fields
+  (post, lat, bone, contrast, kVp) are removed, so the Fracture tab is back to its own work. The per-image
+  heat map (`bonemap.rs`) stays, behind its checkbox. Contrast correction (−11 HU) is now a checkbox only.
+- **Pointer**: on every CT pane while the tab is open, the mean HU in a 1.5 mm-radius circle under the mouse,
+  drawn as a circle plus a box (HU, risk words, zone; a warning when the point is outside the heat map's bone),
+  also in the panel card, the ribbon gauge and the pane gauge. `risk_words`: very high / high / high
+  (osteoporosis range) / intermediate (osteopenia) / low.
+- **Evidence gauge** (panel): zones, every `bonehu::EVIDENCE` cut-off as a numbered tick (blue = surgery:
+  screw 110, PJK 114.9 / 120, cage 132–135), ROI pins with their panel numbers, the pointer; under it the
+  numbered list (HU, meaning, source); rows whose cut-off the pointer value is at or below are bright.
+- **Bone ROIs** (`Role::Bone`, appended as role 9 in `rois.ron`): freehand or ellipse from the ribbon or panel,
+  partial erase and undo as elsewhere. Value = mean ± SD of the ROI pixels with > 600 HU and < −200 HU left out
+  and counted, cached per annotation revision. Panel list in an order the reader sets (▲ ▼), a label each
+  (default "ROI n"), value, mini gauge, risk words, show (go to the image), delete. On the image each ROI is
+  captioned with its label, HU and risk words. Labels and order live in `SpineHuState` (per session) and in
+  .BoneQuality files.
+- **.BoneQuality** (`app/bonefile.rs`, JSON): format, version, app version, UTC time, contrast / heat-map
+  switches, the cut (file, frame, image number, series title, window, zoom, pan, rotation, flips, invert),
+  every Bone ROI in order (label, file, frame, shape as in `rois.ron`, HU mean / SD, pixels, area, risk words at
+  saving) and the DICOM files of the cut and the ROI images embedded in base64 (≤ 40 MB each). Opening (ribbon /
+  panel button, file dialog, drag-and-drop, command line — `open_paths` routes the extension): original files
+  when present (the folder is read, so the whole series scrolls), else the embedded copies written to
+  `%LOCALAPPDATA%\DicomViewer\BoneQuality\<name>-<time>\`; Bone ROIs already on those images are replaced;
+  the cut is shown and its view put back once the series is in (`bq_step`).
+- Check: `DV_TEST_BONE_INDEX=1 DV_TEST_BONE_ROIS="0.42,0.40,0.52,0.50;0.53,0.42,0.60,0.50"
+  DV_TEST_BONE_POINTER=0.38,0.47 DV_TEST_BQ_OUT=out.BoneQuality dicom-viewer <folder> --test-spinehu --tab bone
+  --screenshot a.png` (prints each ROI), then `dicom-viewer out.BoneQuality --screenshot b.png`. On the 2019
+  L-spine CT (image 1): ROI A 149 ± 34 HU (osteopenia), B 163 ± 38 HU; a file whose paths were broken reopened
+  from the embedded copy with the zoom and the ROI order restored. `cargo test` includes a base64 round trip.
+

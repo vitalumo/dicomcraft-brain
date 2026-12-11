@@ -58,7 +58,7 @@ struct SFile {
 }
 
 // new roles are appended so the numbers in files already saved keep their meaning
-const ROLES: [Role; 9] = [Role::General, Role::Vertebra, Role::Muscle, Role::Level, Role::Reference, Role::Hematoma, Role::FemoralHead, Role::Endplate, Role::Skull];
+const ROLES: [Role; 10] = [Role::General, Role::Vertebra, Role::Muscle, Role::Level, Role::Reference, Role::Hematoma, Role::FemoralHead, Role::Endplate, Role::Skull, Role::Bone];
 const SIDES: [Side; 3] = [Side::Rt, Side::Lt, Side::Mid];
 const APS: [Ap; 2] = [Ap::Anterior, Ap::Posterior];
 

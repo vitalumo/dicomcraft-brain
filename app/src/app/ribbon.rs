@@ -256,7 +256,7 @@ impl ViewerApp {
                     RibbonTab::Cta => r.on_hover_text("CT 혈관조영: 머리·목·몸통·다리 어디든 ROI로 잘라 MIP/3D로 보고, 혈관 단면 지름·협착을 잽니다"),
                     RibbonTab::Mri3d => r.on_hover_text("MRI 축상·관상·시상(T1/T2)을 2×2로 놓고, 한 곳을 누르면 나머지 창이 같은 3D 위치로 이동해 마커로 표시"),
                     RibbonTab::Infarct => r.on_hover_text("뇌 MRI 확산 강조 영상(DWI)과 ADC로 급성 경색(확산 제한)을 자동으로 찾고, 누른 위치가 경색인지 판정"),
-                    RibbonTab::SpineHu => r.on_hover_text("CT 뼈 골질: 보이는 모든 CT 영상(축상·시상·관상)의 모든 뼈 해면골 HU를 열지도로 칠하고, 척추체는 레벨별로 재어 골다공증·골절 위험과 수술(PJK·케이지 침강·나사 풀림) 위험을 색 띠로 표시"),
+                    RibbonTab::SpineHu => r.on_hover_text("CT 뼈 골질: 마우스를 올린 곳이나 그린 Bone ROI의 해면골 HU가 골절 위험이 높은지 낮은지 문헌 기준(근거 표기)으로 보여 주고, .BoneQuality 파일로 저장·다시 보기 (척추 자동 인식 없음)"),
                     RibbonTab::Brain => r.on_hover_text("머리 CT: 뇌 부피·BPF, 뇌실(Evans index 자동), 수두증·위축을 문헌 기준과 비교"),
                     RibbonTab::Xray => r.on_hover_text("서서 찍은 AP·Lateral X-ray: 골두·척추체 측정, 골반 지표, 3D 모형"),
                     RibbonTab::Multi => r.on_hover_text("PDFF·R2*·T1·T2를 함께 써서 근육·지방·부종·뼈를 자동 분류하고 ROI 초안을 만듭니다"),
@@ -341,13 +341,9 @@ impl ViewerApp {
             RibbonTab::SpineHu => {
                 self.panel_ctx = PanelCtx::SpineHu;
                 self.spinehu.show = true;
-                self.spinehu.overlay = true;
                 self.show_tissue = false;
                 self.hema_overlay = false;
                 self.multi_overlay = false;
-                if self.active_is_ct() {
-                    self.spinehu_start();
-                }
             }
             RibbonTab::Mri3d => {
                 if self.loc3d.ax.is_none() && self.loc3d.cor.is_none() && self.loc3d.sag.is_none() {
@@ -1153,38 +1149,72 @@ impl ViewerApp {
 
     fn ribbon_spinehu(&mut self, ui: &mut Ui) {
         let ct = self.active_is_ct();
-        group(ui, "뼈 골질 (HU)", |ui| {
-            if big_ex(ui, "▤", "척추체\n분석", self.fracture.busy(), ct, "지금 창의 축상 CT 시리즈를 읽어 척추체마다 레벨별 해면골 HU를 잽니다 (Fracture 탭과 같은 척추 검출 사용). 영상 위 열지도는 이 분석 없이도 모든 CT 영상에 나옵니다").clicked() {
-                let vi = self.active;
-                self.fracture_start(vi);
+        group(ui, "Bone ROI", |ui| {
+            for (tool, icon, label, tip) in [
+                (AnnTool::Freehand, "✏", "자유형\nROI", "뼈 속 해면골을 끌어서 둘러쌉니다 (영상마다 여러 개)"),
+                (AnnTool::Ellipse, "○", "타원\nROI", "끌어서 타원 ROI (피질·뒤쪽 정맥총은 빼고)"),
+            ] {
+                let on = self.tool == Tool::Annot(tool) && self.draw_role == Role::Bone;
+                if big(ui, icon, label, on, tip).clicked() {
+                    self.draw_role = Role::Bone;
+                    self.set_tool(Tool::Annot(tool));
+                    self.panel_ctx = PanelCtx::SpineHu;
+                    self.spinehu.show = true;
+                }
             }
-            if big(ui, "📋", "결과 패널", self.spinehu.show && self.panel_ctx == PanelCtx::SpineHu, "위험 띠, 시상면 열지도, 레벨별 HU·수술 위험").clicked() {
-                self.spinehu.show = !(self.spinehu.show && self.panel_ctx == PanelCtx::SpineHu);
-                self.panel_ctx = PanelCtx::SpineHu;
+            if big(ui, "✂", "부분 지우기", self.tool == Tool::Erase, "ROI 일부만 지우기 (X)").clicked() {
+                self.set_tool(Tool::Erase);
             }
+            column(ui, |ui| {
+                if small(ui, "⟲", "되돌리기", false, "Ctrl+Z").clicked() {
+                    self.cmd_undo();
+                }
+                ui.label(RichText::new(format!("ROI {}개", self.spinehu.order.len())).small().weak());
+            });
+        });
+        group(ui, "표시", |ui| {
             column(ui, |ui| {
                 ui.checkbox(&mut self.spinehu.overlay, "영상에 열지도 (모든 면)");
                 ui.horizontal(|ui| {
                     ui.label(RichText::new("진하기").small());
                     ui.add(egui::Slider::new(&mut self.spinehu.alpha, 0.15..=1.0).show_value(false));
                 });
-                if !ct {
-                    ui.label(RichText::new("CT 창을 선택").small().weak());
+                if ui.checkbox(&mut self.spinehu.contrast_adj, "조영 CT −11 HU").on_hover_text("조영제는 해면골 HU를 약 +11 HU 올립니다 (Pickhardt 2016)").changed() {
+                    self.spinehu.reset_textures();
                 }
             });
         });
-        if let Some((rk, label)) = self.spinehu_reference() {
-            let v = self.spinehu_value(rk);
-            let z = crate::bonehu::ZONES[crate::bonehu::zone_of(v)];
-            group(ui, "골절 위험", |ui| {
-                ui.vertical(|ui| {
-                    ui.spacing_mut().item_spacing.y = 2.0;
-                    ui.label(RichText::new(format!("{label}: {v:.0} HU — {}", z.plain)).small().strong().color(Color32::from_rgb(z.rgb.0, z.rgb.1, z.rgb.2)));
-                    spinehu::gauge(ui, 280.0, &[(v, String::new())], false);
-                    ui.label(RichText::new("<50 매우 높음 · <90 높음 · ≤110 골다공증 · <160 골감소 · ≥160 정상").small().weak());
-                });
+        group(ui, "파일", |ui| {
+            if big_ex(ui, "💾", "저장\n.BoneQuality", false, ct, "지금 창의 영상(cut)·보기 상태·Bone ROI(이름·순서·값)와 그 DICOM 파일을 한 파일에 저장").clicked() {
+                self.bq_save_dialog();
+            }
+            if big(ui, "📂", "열기", false, ".BoneQuality 파일을 열어 같은 영상·ROI를 다시 봅니다").clicked() {
+                let ctx = ui.ctx().clone();
+                self.bq_open_dialog(&ctx);
+            }
+            if big(ui, "📋", "결과 패널", self.spinehu.show && self.panel_ctx == PanelCtx::SpineHu, "마우스 위치 HU, 게이지와 근거, Bone ROI 목록").clicked() {
+                self.spinehu.show = !(self.spinehu.show && self.panel_ctx == PanelCtx::SpineHu);
+                self.panel_ctx = PanelCtx::SpineHu;
+            }
+        });
+        group(ui, "마우스 위치 골절 위험", |ui| {
+            ui.vertical(|ui| {
+                ui.spacing_mut().item_spacing.y = 2.0;
+                match self.spinehu.pointer.filter(|p| self.frame_count.saturating_sub(p.frame) < 3) {
+                    Some(p) => {
+                        let z = crate::bonehu::zone_of(p.hu);
+                        let c = crate::bonehu::ZONES[z].rgb;
+                        ui.label(RichText::new(format!("{:.0} HU — {}", p.hu, spinehu::risk_words(z))).small().strong().color(Color32::from_rgb(c.0, c.1, c.2)));
+                        spinehu::gauge(ui, 280.0, &[(p.hu, String::new())], false);
+                    }
+                    None => {
+                        ui.label(RichText::new(if ct { "CT 영상 위에 마우스를 올리세요" } else { "CT 창을 선택" }).small().weak());
+                        spinehu::gauge(ui, 280.0, &[], false);
+                    }
+                }
+                ui.label(RichText::new("<50 매우 높음 · <90 높음 · ≤110 골다공증 · <160 골감소 · ≥160 정상").small().weak());
             });
-        }
+        });
     }
 
     // --------------------------------------------------------------------------------------

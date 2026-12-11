@@ -23,6 +23,7 @@ mod cogpanel;
 mod cta;
 mod fracture;
 mod spinehu;
+mod bonefile;
 mod hema;
 mod infarct;
 mod loc3d;
@@ -688,6 +689,11 @@ impl ViewerApp {
     }
 
     fn open_paths(&mut self, paths: Vec<PathBuf>, ctx: &egui::Context) {
+        // .BoneQuality files (CT Bone) open their own images
+        let (bq, paths): (Vec<PathBuf>, Vec<PathBuf>) = paths.into_iter().partition(|p| Self::is_bq_path(p));
+        for p in bq {
+            self.bq_open(&p, ctx);
+        }
         if paths.is_empty() {
             return;
         }
@@ -1766,6 +1772,8 @@ impl ViewerApp {
                         labels.insert(0, format!("레벨 {l}"));
                     } else if a.tag.role == Role::FemoralHead {
                         labels = vec![self.xr_head_label(&a.shape, img.pixel_spacing)];
+                    } else if a.tag.role == Role::Bone {
+                        labels = self.bone_roi_caption(&akey, a.id);
                     } else if a.tag.role == Role::Reference {
                         labels = vec!["기준 조직".into()];
                     } else if a.tag.role == Role::Hematoma {
@@ -4479,6 +4487,7 @@ impl eframe::App for ViewerApp {
             self.open_paths(dropped, ctx);
         }
         self.nav_take_inbox(ctx);
+        self.bq_step();
 
         if self.lib.poll() {
             self.refresh_views();
@@ -4626,46 +4635,42 @@ impl eframe::App for ViewerApp {
             });
             self.infarct.probe_mode = self.infarct.test_probe.is_some();
         }
-        if self.spinehu.test && self.pick.is_empty() && self.lib.scanning == 0 && self.views[self.active].current().is_some() {
-            // DV_TEST_SERIES: the series (description containing this text) to analyse;
-            // DV_TEST_SPINE_TOP: name of the top body (e.g. T11); DV_TEST_SPINE_SEL: body to show
+        if self.spinehu.test && self.pick.is_empty() && self.lib.scanning == 0 && self.focus_file.is_none() && self.spinehu.pending.is_none() && self.views[self.active].current().is_some() {
+            // DV_TEST_BONE_INDEX: image number (1-based); DV_TEST_BONE_ROIS: "x0,y0,x1,y1;…" ellipses as
+            // fractions of the image, labelled "A", "B", … (none: no ROI); DV_TEST_BONE_POINTER: "fx,fy"
+            // pointer stand-in; DV_TEST_BQ_OUT: save a .BoneQuality file there
             let a = self.active;
-            if self.fracture.run.is_none() && !self.fracture.busy() {
-                if let Ok(want) = std::env::var("DV_TEST_SERIES") {
-                    let want = want.to_lowercase();
-                    if let Some(r) = self.lib.all_series().into_iter().find(|r| self.lib.series(*r).map(|s| s.desc.to_lowercase().contains(&want)).unwrap_or(false)) {
-                        if self.views[a].series_uid.as_deref() != self.lib.series(r).map(|s| s.uid.as_str()) {
-                            self.assign(a, r);
-                            self.views[a].index = self.views[a].stack.len() / 2;
+            if self.current_image(a).is_some() {
+                self.spinehu.test = false;
+                self.select_tab(RibbonTab::SpineHu);
+                if let Some(i) = std::env::var("DV_TEST_BONE_INDEX").ok().and_then(|s| s.parse::<usize>().ok()) {
+                    self.views[a].index = i.saturating_sub(1).min(self.views[a].stack.len().saturating_sub(1));
+                }
+                let fr = |s: &str| -> Vec<f32> { s.split(',').filter_map(|x| x.trim().parse().ok()).collect() };
+                if let (Some(k), Some(img)) = (self.views[a].current().cloned(), self.current_image(a)) {
+                    let (w, h) = (img.frames[0].width as f32, img.frames[0].height as f32);
+                    if let Ok(list) = std::env::var("DV_TEST_BONE_ROIS") {
+                        for (n, part) in list.split(';').enumerate() {
+                            let v = fr(part);
+                            if v.len() == 4 {
+                                let id = self.annots.add_tagged(k.clone(), Shape::Ellipse(Pos2::new(v[0] * w, v[1] * h), Pos2::new(v[2] * w, v[3] * h)), RoiTag { role: Role::Bone, ..Default::default() });
+                                self.spinehu.labels.insert(id, ((b'A' + n as u8) as char).to_string());
+                            }
                         }
                     }
+                    self.spinehu.test_pointer = std::env::var("DV_TEST_BONE_POINTER").ok().map(|s| fr(&s)).filter(|v| v.len() == 2).map(|v| Pos2::new(v[0] * w, v[1] * h));
                 }
-                self.select_tab(RibbonTab::SpineHu);
-                if !self.fracture.busy() && self.fracture.run.is_none() {
-                    self.fracture_start(a);
-                    if !self.fracture.busy() {
-                        eprintln!("spine HU test: {}", self.fracture.note);
-                        self.spinehu.test = false;
+                self.annots.selected = None;
+                self.bone_rois_sync();
+                for (k, id) in self.spinehu.order.clone() {
+                    let r = self.bone_roi_hu(&k, id).unwrap_or_default();
+                    eprintln!("bone roi {}: {:.1} ±{:.1} n {} area {:.0} mm2", self.bone_roi_name(id), r.mean, r.sd, r.n, r.area_mm2);
+                }
+                if let Ok(out) = std::env::var("DV_TEST_BQ_OUT") {
+                    match self.bq_save(a, std::path::Path::new(&out)) {
+                        Ok(n) => eprintln!("saved {out} with {n} ROIs"),
+                        Err(e) => eprintln!("save failed: {e}"),
                     }
-                }
-            } else if let Some(run) = &self.fracture.run {
-                self.spinehu.test = false;
-                if let Ok(t) = std::env::var("DV_TEST_SPINE_TOP") {
-                    self.fracture.top_level = fracture::SPINE_LEVELS.iter().position(|l| *l == t);
-                }
-                for (k, b) in run.bone.iter().enumerate() {
-                    eprintln!("spine HU {}: {:.1} ±{:.1} n {} rois {:?} w {:.0} d {:.0}{}", k, b.mean, b.sd, b.n, b.rois.iter().map(|r| r.mean as i32).collect::<Vec<_>>(), b.width, b.depth, if b.unreliable { " unreliable" } else { "" });
-                }
-                eprintln!("contrast {:?} kvp {:?}", run.contrast, run.kvp);
-                let sel = std::env::var("DV_TEST_SPINE_SEL").ok().and_then(|s| s.parse::<usize>().ok()).unwrap_or(run.bone.len() / 2);
-                if let Some(b) = run.bone.get(sel) {
-                    if let Some(si) = run.order.get(b.rois[1].slice).copied() {
-                        self.views[a].index = si;
-                        self.spinehu.sel = Some(sel);
-                    }
-                }
-                if let Ok(u) = std::env::var("DV_TEST_SPINE_UIV") {
-                    self.spinehu.uiv = u.parse().ok();
                 }
             }
         }
