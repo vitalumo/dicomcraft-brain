@@ -36,6 +36,8 @@ pub(super) enum RibbonTab {
     Infarct,
     /// MRI axial / coronal / sagittal side by side, one 3-D point marked on all
     Mri3d,
+    /// CT spine: cancellous bone HU of the vertebral bodies, fracture / fixation risk
+    SpineHu,
 }
 
 impl RibbonTab {
@@ -53,6 +55,7 @@ impl RibbonTab {
             RibbonTab::Fracture => "Fracture",
             RibbonTab::Infarct => "Infarct (DWI)",
             RibbonTab::Mri3d => "MRI 3D",
+            RibbonTab::SpineHu => "CT Spine",
             RibbonTab::View => "보기",
         }
     }
@@ -60,10 +63,10 @@ impl RibbonTab {
         self as u8
     }
     pub fn from_u8(v: u8) -> RibbonTab {
-        [RibbonTab::Home, RibbonTab::Measure, RibbonTab::Muscle, RibbonTab::Hematoma, RibbonTab::Tissue, RibbonTab::View, RibbonTab::Multi, RibbonTab::Xray, RibbonTab::Brain, RibbonTab::Cta, RibbonTab::Fracture, RibbonTab::Infarct, RibbonTab::Mri3d].get(v as usize).copied().unwrap_or(RibbonTab::Home)
+        [RibbonTab::Home, RibbonTab::Measure, RibbonTab::Muscle, RibbonTab::Hematoma, RibbonTab::Tissue, RibbonTab::View, RibbonTab::Multi, RibbonTab::Xray, RibbonTab::Brain, RibbonTab::Cta, RibbonTab::Fracture, RibbonTab::Infarct, RibbonTab::Mri3d, RibbonTab::SpineHu].get(v as usize).copied().unwrap_or(RibbonTab::Home)
     }
     fn is_analysis(self) -> bool {
-        matches!(self, RibbonTab::Muscle | RibbonTab::Hematoma | RibbonTab::Tissue | RibbonTab::Multi | RibbonTab::Xray | RibbonTab::Brain | RibbonTab::Cta | RibbonTab::Fracture | RibbonTab::Infarct)
+        matches!(self, RibbonTab::Muscle | RibbonTab::Hematoma | RibbonTab::Tissue | RibbonTab::Multi | RibbonTab::Xray | RibbonTab::Brain | RibbonTab::Cta | RibbonTab::Fracture | RibbonTab::Infarct | RibbonTab::SpineHu)
     }
 }
 
@@ -78,6 +81,7 @@ pub(super) enum PanelCtx {
     Cta,
     Fracture,
     Infarct,
+    SpineHu,
 }
 
 // ------------------------------------------------------------------------------------------
@@ -239,7 +243,7 @@ impl ViewerApp {
                 self.file_menu(ui, ctx);
             });
             ui.add_space(6.0);
-            let tabs: Vec<RibbonTab> = [RibbonTab::Home, RibbonTab::Measure, RibbonTab::Muscle, RibbonTab::Multi, RibbonTab::Hematoma, RibbonTab::Tissue, RibbonTab::Brain, RibbonTab::Infarct, RibbonTab::Cta, RibbonTab::Fracture, RibbonTab::Xray, RibbonTab::Mri3d, RibbonTab::View]
+            let tabs: Vec<RibbonTab> = [RibbonTab::Home, RibbonTab::Measure, RibbonTab::Muscle, RibbonTab::Multi, RibbonTab::Hematoma, RibbonTab::Tissue, RibbonTab::Brain, RibbonTab::SpineHu, RibbonTab::Infarct, RibbonTab::Cta, RibbonTab::Fracture, RibbonTab::Xray, RibbonTab::Mri3d, RibbonTab::View]
                 .into_iter()
                 .filter(|t| !t.is_analysis() || self.analysis())
                 .collect();
@@ -252,6 +256,7 @@ impl ViewerApp {
                     RibbonTab::Cta => r.on_hover_text("CT 혈관조영: 머리·목·몸통·다리 어디든 ROI로 잘라 MIP/3D로 보고, 혈관 단면 지름·협착을 잽니다"),
                     RibbonTab::Mri3d => r.on_hover_text("MRI 축상·관상·시상(T1/T2)을 2×2로 놓고, 한 곳을 누르면 나머지 창이 같은 3D 위치로 이동해 마커로 표시"),
                     RibbonTab::Infarct => r.on_hover_text("뇌 MRI 확산 강조 영상(DWI)과 ADC로 급성 경색(확산 제한)을 자동으로 찾고, 누른 위치가 경색인지 판정"),
+                    RibbonTab::SpineHu => r.on_hover_text("CT 척추 골질: 척추체 해면골 HU를 자동으로 재어 골다공증·골절 위험과 수술(PJK·케이지 침강·나사 풀림) 위험을 색 띠와 열지도로 표시"),
                     RibbonTab::Brain => r.on_hover_text("머리 CT: 뇌 부피·BPF, 뇌실(Evans index 자동), 수두증·위축을 문헌 기준과 비교"),
                     RibbonTab::Xray => r.on_hover_text("서서 찍은 AP·Lateral X-ray: 골두·척추체 측정, 골반 지표, 3D 모형"),
                     RibbonTab::Multi => r.on_hover_text("PDFF·R2*·T1·T2를 함께 써서 근육·지방·부종·뼈를 자동 분류하고 ROI 초안을 만듭니다"),
@@ -302,6 +307,7 @@ impl ViewerApp {
                         RibbonTab::Brain => self.ribbon_brain(ui),
                         RibbonTab::Cta => self.ribbon_cta(ui),
                         RibbonTab::Fracture => self.ribbon_fracture(ui),
+                        RibbonTab::SpineHu => self.ribbon_spinehu(ui),
                         RibbonTab::Infarct => self.ribbon_infarct(ui),
                         RibbonTab::Mri3d => self.ribbon_mri3d(ui),
                         RibbonTab::View => self.ribbon_view(ui),
@@ -331,6 +337,17 @@ impl ViewerApp {
                 self.show_tissue = false;
                 self.hema_overlay = false;
                 self.multi_overlay = false;
+            }
+            RibbonTab::SpineHu => {
+                self.panel_ctx = PanelCtx::SpineHu;
+                self.spinehu.show = true;
+                self.spinehu.overlay = true;
+                self.show_tissue = false;
+                self.hema_overlay = false;
+                self.multi_overlay = false;
+                if self.active_is_ct() {
+                    self.spinehu_start();
+                }
             }
             RibbonTab::Mri3d => {
                 if self.loc3d.ax.is_none() && self.loc3d.cor.is_none() && self.loc3d.sag.is_none() {
@@ -1132,6 +1149,42 @@ impl ViewerApp {
                 ui.label(RichText::new("좌우 대칭 비교 · 피질 끊김\n· 템플릿 정합: 다음 단계").small().weak());
             });
         });
+    }
+
+    fn ribbon_spinehu(&mut self, ui: &mut Ui) {
+        let ct = self.active_is_ct();
+        group(ui, "척추 골질 (HU)", |ui| {
+            if big_ex(ui, "▤", "골질 분석\n실행", self.fracture.busy(), ct, "지금 창의 축상 CT 시리즈를 읽어 척추체마다 해면골 HU를 잽니다 (Fracture 탭과 같은 척추 검출 사용)").clicked() {
+                let vi = self.active;
+                self.fracture_start(vi);
+            }
+            if big(ui, "📋", "결과 패널", self.spinehu.show && self.panel_ctx == PanelCtx::SpineHu, "위험 띠, 시상면 열지도, 레벨별 HU·수술 위험").clicked() {
+                self.spinehu.show = !(self.spinehu.show && self.panel_ctx == PanelCtx::SpineHu);
+                self.panel_ctx = PanelCtx::SpineHu;
+            }
+            column(ui, |ui| {
+                ui.checkbox(&mut self.spinehu.overlay, "축상 영상에 열지도");
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("진하기").small());
+                    ui.add(egui::Slider::new(&mut self.spinehu.alpha, 0.15..=1.0).show_value(false));
+                });
+                if !ct {
+                    ui.label(RichText::new("CT 창을 선택").small().weak());
+                }
+            });
+        });
+        if let Some((rk, label)) = self.spinehu_reference() {
+            let v = self.spinehu_value(rk);
+            let z = crate::bonehu::ZONES[crate::bonehu::zone_of(v)];
+            group(ui, "골절 위험", |ui| {
+                ui.vertical(|ui| {
+                    ui.spacing_mut().item_spacing.y = 2.0;
+                    ui.label(RichText::new(format!("{label}: {v:.0} HU — {}", z.plain)).small().strong().color(Color32::from_rgb(z.rgb.0, z.rgb.1, z.rgb.2)));
+                    spinehu::gauge(ui, 280.0, &[(v, String::new())], false);
+                    ui.label(RichText::new("<50 매우 높음 · <90 높음 · ≤110 골다공증 · <160 골감소 · ≥160 정상").small().weak());
+                });
+            });
+        }
     }
 
     // --------------------------------------------------------------------------------------

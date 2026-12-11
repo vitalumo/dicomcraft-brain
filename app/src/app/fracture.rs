@@ -22,6 +22,8 @@ struct SpineJob {
     lat: (f64, f64),
     /// full-resolution pixel spacing (column, row)
     sp: (f64, f64),
+    contrast: Option<String>,
+    kvp: Option<f64>,
 }
 
 pub(super) struct SpineRun {
@@ -33,6 +35,14 @@ pub(super) struct SpineRun {
     /// full-resolution pixel spacing and the in-plane reduction of the volume
     pub sp: (f64, f64),
     pub stride: usize,
+    /// image directions of the patient's back and left (unit vectors in image x, y)
+    pub post: (f64, f64),
+    pub lat: (f64, f64),
+    /// cancellous bone HU of every body (`crate::bonehu`)
+    pub bone: Vec<crate::bonehu::VertHu>,
+    /// contrast agent named in the file (0018,0010) or the series name, and the tube voltage
+    pub contrast: Option<String>,
+    pub kvp: Option<f64>,
 }
 
 #[derive(Default)]
@@ -51,6 +61,10 @@ pub(super) struct FractureState {
 impl FractureState {
     pub fn busy(&self) -> bool {
         self.job.is_some()
+    }
+    /// slices read and in all, while a job runs
+    pub fn progress(&self) -> Option<(usize, usize)> {
+        self.job.as_ref().map(|j| (j.next, j.order.len()))
     }
 }
 
@@ -75,6 +89,11 @@ impl ViewerApp {
             return;
         };
         let n = cur.normal();
+        let it = v.title.to_ascii_uppercase();
+        if it.contains("CURVED") || it.contains("CPR") {
+            self.fracture.note = "곡면(curved) 재구성 시리즈입니다. 영상마다 기울기가 달라 3D로 쌓을 수 없습니다 — 원본 축상(axial) 시리즈를 고르세요.".into();
+            return;
+        }
         if n[2].abs() < 0.8 {
             self.fracture.note = "축상(axial) 시리즈가 필요합니다. 이 시리즈는 시상·관상면입니다.".into();
             return;
@@ -107,10 +126,12 @@ impl ViewerApp {
         let post = norm(cur.row[1], cur.col[1]);
         let lat = norm(cur.row[0], cur.col[0]);
         let up = if n[2] < 0.0 { -1.0 } else { 1.0 };
+        let (contrast, kvp) = ct_contrast_kvp(self, vi);
+        let v = &self.views[vi];
         audit(&format!("척추 골절 분석 시작,{},", v.title.replace(',', " ")));
         self.fracture.note.clear();
         self.fracture.sel = None;
-        self.fracture.job = Some(SpineJob { vi, uid, title: v.title.clone(), order, next: 0, waited: 0, vol: None, dz, up, post, lat, sp: (cur.col_sp, cur.row_sp) });
+        self.fracture.job = Some(SpineJob { vi, uid, title: v.title.clone(), order, next: 0, waited: 0, vol: None, dz, up, post, lat, sp: (cur.col_sp, cur.row_sp), contrast, kvp });
     }
 
     /// Read slices (≤ 25 ms per frame); analyse when all are in.
@@ -167,8 +188,10 @@ impl ViewerApp {
             Ok(res) => {
                 let ng = res.verts.iter().filter(|v| v.grade > 0).count();
                 audit(&format!("척추 골절 분석 완료,{},{}개 척추체 / 등급≥1 {}개", job.title.replace(',', " "), res.verts.len(), ng));
-                self.fracture.run = Some(SpineRun { uid: job.uid, title: job.title, res, order: job.order, sp: job.sp, stride: vol.stride });
+                let bone = crate::bonehu::measure(&vol, &res, job.post, job.lat);
+                self.fracture.run = Some(SpineRun { uid: job.uid, title: job.title, res, order: job.order, sp: job.sp, stride: vol.stride, post: job.post, lat: job.lat, bone, contrast: job.contrast, kvp: job.kvp });
                 self.fracture.tex = None;
+                self.spinehu.reset_textures();
             }
             Err(e) => {
                 self.fracture.note = e;
@@ -377,4 +400,34 @@ impl ViewerApp {
 
 fn run_uid(f: &FractureState) -> &str {
     f.run.as_ref().map(|r| r.uid.as_str()).unwrap_or("")
+}
+
+/// Contrast agent (0018,0010) or a contrast word in the series name, and kVp (0018,0060), from the
+/// image shown in pane `vi`.
+fn ct_contrast_kvp(app: &ViewerApp, vi: usize) -> (Option<String>, Option<f64>) {
+    let v = &app.views[vi];
+    let mut contrast = None;
+    let mut kvp = None;
+    if let Some(key) = v.current() {
+        if let Entry::Ready(img) = app.dec.get(&key.0, false) {
+            for t in &img.tags {
+                let val = t.value.trim().trim_matches('\0').trim();
+                if t.tag == "(0018,0010)" && !val.is_empty() && !matches!(val.to_ascii_lowercase().as_str(), "none" | "no" | "n/a" | "-") {
+                    contrast = Some(val.to_string());
+                }
+                if t.tag == "(0018,0060)" {
+                    kvp = val.parse::<f64>().ok();
+                }
+            }
+        }
+    }
+    if contrast.is_none() {
+        let d = v.title.to_ascii_lowercase();
+        // the series name decides over the study name: "PRE", "non-contrast", "NCE" are plain scans
+        let plain = ["pre ", " pre", "pre_", "non", "nce", "plain", "unenh", "w/o"].iter().any(|w| d.contains(w));
+        if !plain && ["(ce)", " ce ", "_ce", "c+", "enhance", "contrast", "portal", "arterial", "venous", "cta", "angio"].iter().any(|w| d.contains(w)) {
+            contrast = Some(format!("시리즈 이름: {}", v.title));
+        }
+    }
+    (contrast, kvp)
 }

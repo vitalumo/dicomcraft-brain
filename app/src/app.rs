@@ -22,6 +22,7 @@ mod brain;
 mod cogpanel;
 mod cta;
 mod fracture;
+mod spinehu;
 mod hema;
 mod infarct;
 mod loc3d;
@@ -424,6 +425,7 @@ pub struct ViewerApp {
     test_drag_start: Option<Pos2>,
     /// vertebral compression fractures on CT
     fracture: fracture::FractureState,
+    pub spinehu: spinehu::SpineHuState,
     /// acute infarct on diffusion MRI
     infarct: infarct::InfarctState,
     loc3d: loc3d::Loc3dState,
@@ -597,6 +599,7 @@ impl ViewerApp {
             test_drag_step: 0,
             test_drag_start: None,
             fracture: fracture::FractureState::default(),
+            spinehu: spinehu::SpineHuState::new(),
             infarct: infarct::InfarctState::default(),
             loc3d: loc3d::Loc3dState::default(),
             test_infarct: false,
@@ -627,6 +630,7 @@ impl ViewerApp {
                     RibbonTab::Brain => app.panel_ctx = PanelCtx::Brain,
                     RibbonTab::Cta => app.panel_ctx = PanelCtx::Cta,
                     RibbonTab::Fracture => app.panel_ctx = PanelCtx::Fracture,
+                    RibbonTab::SpineHu => app.panel_ctx = PanelCtx::SpineHu,
                     RibbonTab::Infarct => app.panel_ctx = PanelCtx::Infarct,
                     RibbonTab::Mri3d => app.loc3d.mode = false,
                     RibbonTab::Xray => {
@@ -1446,6 +1450,9 @@ impl ViewerApp {
         }
         if self.fracture_overlay_on(vi) {
             self.draw_fracture_overlay(ui, vi, rect);
+        }
+        if self.spinehu_overlay_on(vi) {
+            self.draw_spinehu_overlay(ui, vi, rect);
         }
         if self.infarct_overlay_on(vi) {
             self.draw_infarct_overlay(ui, vi, rect);
@@ -4405,7 +4412,7 @@ impl eframe::App for ViewerApp {
         if let Some(path) = self.screenshot.clone() {
             ctx.request_repaint();
             // wait for folders given on the command line to be read and shown
-            let busy = self.lib.scanning > 0 || !self.pick.is_empty() || self.test_roi || self.test_bone || self.test_hema || self.test_auto || self.test_multi > 0 || self.auto_job.is_some() || self.test_3d || self.vol3d.busy() || self.test_xr || self.xr.pick_pending || self.test_vr || self.volren.busy() || self.test_brain || self.brain.busy() || self.test_brain_manual || self.fracture.busy() || self.test_infarct || self.infarct.busy() || self.test_loc3d || self.loc3d.test_click.is_some();
+            let busy = self.lib.scanning > 0 || !self.pick.is_empty() || self.test_roi || self.test_bone || self.test_hema || self.test_auto || self.test_multi > 0 || self.auto_job.is_some() || self.test_3d || self.vol3d.busy() || self.test_xr || self.xr.pick_pending || self.test_vr || self.volren.busy() || self.test_brain || self.brain.busy() || self.test_brain_manual || self.fracture.busy() || self.spinehu.test || self.test_infarct || self.infarct.busy() || self.test_loc3d || self.loc3d.test_click.is_some();
             if busy {
                 self.shot_ready_at = self.frame_count + 90;
             }
@@ -4618,6 +4625,49 @@ impl eframe::App for ViewerApp {
             });
             self.infarct.probe_mode = self.infarct.test_probe.is_some();
         }
+        if self.spinehu.test && self.pick.is_empty() && self.lib.scanning == 0 && self.views[self.active].current().is_some() {
+            // DV_TEST_SERIES: the series (description containing this text) to analyse;
+            // DV_TEST_SPINE_TOP: name of the top body (e.g. T11); DV_TEST_SPINE_SEL: body to show
+            let a = self.active;
+            if self.fracture.run.is_none() && !self.fracture.busy() {
+                if let Ok(want) = std::env::var("DV_TEST_SERIES") {
+                    let want = want.to_lowercase();
+                    if let Some(r) = self.lib.all_series().into_iter().find(|r| self.lib.series(*r).map(|s| s.desc.to_lowercase().contains(&want)).unwrap_or(false)) {
+                        if self.views[a].series_uid.as_deref() != self.lib.series(r).map(|s| s.uid.as_str()) {
+                            self.assign(a, r);
+                            self.views[a].index = self.views[a].stack.len() / 2;
+                        }
+                    }
+                }
+                self.select_tab(RibbonTab::SpineHu);
+                if !self.fracture.busy() && self.fracture.run.is_none() {
+                    self.fracture_start(a);
+                    if !self.fracture.busy() {
+                        eprintln!("spine HU test: {}", self.fracture.note);
+                        self.spinehu.test = false;
+                    }
+                }
+            } else if let Some(run) = &self.fracture.run {
+                self.spinehu.test = false;
+                if let Ok(t) = std::env::var("DV_TEST_SPINE_TOP") {
+                    self.fracture.top_level = fracture::SPINE_LEVELS.iter().position(|l| *l == t);
+                }
+                for (k, b) in run.bone.iter().enumerate() {
+                    eprintln!("spine HU {}: {:.1} ±{:.1} n {} rois {:?} w {:.0} d {:.0}{}", k, b.mean, b.sd, b.n, b.rois.iter().map(|r| r.mean as i32).collect::<Vec<_>>(), b.width, b.depth, if b.unreliable { " unreliable" } else { "" });
+                }
+                eprintln!("contrast {:?} kvp {:?}", run.contrast, run.kvp);
+                let sel = std::env::var("DV_TEST_SPINE_SEL").ok().and_then(|s| s.parse::<usize>().ok()).unwrap_or(run.bone.len() / 2);
+                if let Some(b) = run.bone.get(sel) {
+                    if let Some(si) = run.order.get(b.rois[1].slice).copied() {
+                        self.views[a].index = si;
+                        self.spinehu.sel = Some(sel);
+                    }
+                }
+                if let Ok(u) = std::env::var("DV_TEST_SPINE_UIV") {
+                    self.spinehu.uiv = u.parse().ok();
+                }
+            }
+        }
         if self.test_loc3d && self.pick.is_empty() && self.lib.scanning == 0 && self.views[self.active].current().is_some() {
             self.test_loc3d = false;
             self.select_tab(RibbonTab::Mri3d);
@@ -4811,6 +4861,13 @@ impl eframe::App for ViewerApp {
             egui::SidePanel::right("fracture").resizable(true).default_width(440.0).min_width(320.0).show(ctx, |ui| {
                 egui::ScrollArea::vertical().id_salt("fracture_scroll").auto_shrink([false, false]).show(ui, |ui| {
                     self.fracture_panel(ui);
+                });
+            });
+        }
+        if side && self.spinehu.show && self.analysis() && self.panel_ctx == PanelCtx::SpineHu {
+            egui::SidePanel::right("spinehu").resizable(true).default_width(460.0).min_width(340.0).show(ctx, |ui| {
+                egui::ScrollArea::vertical().id_salt("spinehu_scroll").auto_shrink([false, false]).show(ui, |ui| {
+                    self.spinehu_panel(ui);
                 });
             });
         }

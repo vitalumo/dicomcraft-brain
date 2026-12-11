@@ -696,3 +696,33 @@ MRI 3D tab (`app/loc3d.rs`, plain viewer too):
   "옆 칸에 열기" puts the series in the other pane (1×2 when the layout has one pane) for date comparison.
 - **Version**: window title "DICOM 뷰어 x.y.z". `build.rs` now also embeds the icon and VERSIONINFO with the
   Windows SDK `rc.exe` on the MSVC toolchain (before, only windres on GNU), so Explorer › Properties shows it.
+
+## CT Spine tab: cancellous bone HU, fracture / fixation risk (round 28, 1.13.0)
+
+- **Tab** "CT Spine" (`RibbonTab::SpineHu`, stored as 13), right of CT Brain. Reuses the Fracture tab's spine
+  detection (`spine::analyze`, the same job and `SpineRun`, so running either tab fills both). New: `bonehu.rs`
+  (rules) and `app/spinehu.rs` (UI). `SpineRun` now also keeps `post`/`lat`, `bone: Vec<VertHu>`, the contrast
+  agent ((0018,0010) or a contrast word in the series name, unless the series says PRE / non / NCE / plain) and
+  kVp (0018,0060).
+- **ROI** per body: ellipse on the axial slices at 30 / 50 / 70 % between the endplates (middle height column),
+  semi-axes 0.68 × half the depth (walls from the reformat) and 0.68 × half the width (walked out on the mid
+  slice until 2 steps below (body HU + 30)/2, ≥ 60), centred 45 % back from the front wall (keeps the
+  basivertebral plexus out). Voxels > 600 HU (sclerosis / cement / metal) and < −200 HU (gas) are left out and
+  counted. Mean < 0 HU → not bone (sacrum, miss) → no value. ⚠ = < 40 voxels or the three slices differ by more
+  than max(50 HU, 25 %).
+- **Zones** (`bonehu::ZONES`, L1, non-contrast, 120 kVp): < 50 very high fracture risk, < 90 high (Graffy 2017
+  AJR, Lee 2018 JBMR), ≤ 110 osteoporosis (Pickhardt 2013, 91 % specific), < 160 osteopenia (≤ 160 90 %
+  sensitive), ≥ 160 normal likely. Level-specific osteoporosis cut (Zou 2019): L1 110, L2 100, L3 85, L4 80.
+  Contrast: optional −11 HU (Pickhardt 2016). Heat colours (`heat_rgb`) have stops on the zone limits.
+- **Surgery** (`SURG_FLAGS`): PJK/PJF UIV < 120 (Yao 2021, Mikula 2021 122, Yoshie 2023 PMC10305565 UIV 122.8 /
+  UIV+1 114.9, < 110 → defer surgery for anabolic treatment); cage subsidence < 135 (Mi 2017 132, Xi 2020 135,
+  Ran 2022 115–125); pedicle screw loosening < 110 (Zou 2020, Bredow 2016 group means). UIV picker in the panel.
+- **Display**: summary card (L1 when the levels are named, else the lowest reliable body) with a large gauge;
+  curved sagittal with the cancellous heat map (3×3 mean of the 6 mm slab) and level / HU labels; table with a
+  mini gauge per level; on the axial panes the heat map inside the body (2 mm in from the cortex, 3×3 mean of
+  the full-resolution pixels, drawn as a mesh so rotation / flips follow), the ROI (solid on the measured slices)
+  and a small gauge at the bottom centre.
+- Curved reformats ("CURVED" / "CPR" in the series name) are refused: their slices are not one stack.
+- Check: `DV_TEST_SERIES=... DV_TEST_SPINE_TOP=T7 DV_TEST_SPINE_SEL=12 DV_TEST_SPINE_UIV=10 dicom-viewer <folder>
+  --test-spinehu --screenshot out.png` (prints each body's HU). On a 100 kVp abdomen CT (PRE phase, 56 y M):
+  15 bodies 251–359 HU, all "normal"; the last (sacral) body is dropped as not bone.

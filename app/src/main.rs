@@ -21,6 +21,7 @@ mod render;
 mod roi_file;
 mod single;
 mod spine;
+mod bonehu;
 
 use std::path::PathBuf;
 
@@ -61,6 +62,7 @@ fn main() {
     let mut test_brain = false;
     let mut test_infarct = false;
     let mut test_loc3d = false;
+    let mut test_spinehu = false;
     let mut start_tab: Option<u8> = None;
     let mut r2_mask = false;
     let mut new_window = false;
@@ -92,12 +94,13 @@ fn main() {
             "--test-brain" => test_brain = true,
             "--test-infarct" => test_infarct = true,
             "--test-loc3d" => test_loc3d = true,
+            "--test-spinehu" => test_spinehu = true,
             "--test-multi" => test_multi = 1,
             "--test-multi-auto" => test_multi = 2,
             "--test-multi-series" => test_multi = 3,
             "--tab" => {
                 // ribbon tab to open: home, measure, muscle, hema, view
-                start_tab = args.get(i + 1).and_then(|t| ["home", "measure", "muscle", "hema", "tissue", "view", "multi", "xray", "brain", "cta", "fracture", "infarct", "mri3d"].iter().position(|x| x == t)).map(|p| p as u8);
+                start_tab = args.get(i + 1).and_then(|t| ["home", "measure", "muscle", "hema", "tissue", "view", "multi", "xray", "brain", "cta", "fracture", "infarct", "mri3d", "spinehu"].iter().position(|x| x == t)).map(|p| p as u8);
                 i += 1;
             }
             "--r2-mask" => r2_mask = true,
@@ -143,7 +146,7 @@ fn main() {
 
     // Explorer starts one copy per selected item: send the paths to the window already open
     let testing = screenshot.is_some()
-        || test_roi || test_bone || test_hema || test_auto || test_3d || test_xr || test_vr || test_brain || test_infarct || test_loc3d
+        || test_roi || test_bone || test_hema || test_auto || test_3d || test_xr || test_vr || test_brain || test_infarct || test_loc3d || test_spinehu
         || test_multi != 0
         || !pick.is_empty();
     let req = single::Request { paths: open, focus };
@@ -191,6 +194,7 @@ fn main() {
             app.test_brain = test_brain;
             app.test_infarct = test_infarct;
             app.test_loc3d = test_loc3d;
+            app.spinehu.test = test_spinehu;
             app.start_tab = start_tab;
             app.focus_file = focus;
             if let Some(ib) = inbox {
