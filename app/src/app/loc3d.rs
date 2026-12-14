@@ -1,4 +1,4 @@
-//! MRI 3D tab: axial, coronal and sagittal series of one MRI study side by side (2×2), and a
+//! 3D tab: axial, coronal and sagittal series of one MR/CT study side by side (2×2), and a
 //! "3D 위치" tool. A click on any pane gives a point in patient space (DICOM LPS, mm); every
 //! other pane of the same frame of reference moves to its image plane nearest that point and
 //! shows the point with a marker (cross-hair). Works in the plain viewer too (no analysis).
@@ -63,6 +63,8 @@ pub(super) struct Cand {
     /// localizer, DWI / ADC, angiography, perfusion: not offered for the planes
     pub skip: bool,
     pub images: usize,
+    pub ct: bool,
+    pub scout: bool,
 }
 
 pub(super) struct Loc3dState {
@@ -134,6 +136,18 @@ fn is_post(desc: &str) -> bool {
     d.contains(" ce") || d.ends_with("ce") || d.contains("+c") || d.contains("gd") || d.contains("post") || d.contains("contrast") || d.contains("enh")
 }
 
+fn is_scout(desc: &str) -> bool {
+    let d = desc.to_ascii_lowercase();
+    ["scout", "localizer", "localiser", "topogram", "surview", "survey", "scanogram"].iter().any(|s| d.contains(s))
+}
+
+fn ct_extra(list: &[Cand], selected: &[&Option<String>]) -> Option<String> {
+    list.iter()
+        .filter(|c| c.ct && c.images > 0 && !selected.iter().any(|u| u.as_deref() == Some(c.uid.as_str())))
+        .min_by_key(|c| (!c.scout, -(c.images as i64)))
+        .map(|c| c.uid.clone())
+}
+
 fn is_skip(desc: &str, kind: MapKind, bvals: &[Option<f64>]) -> bool {
     let d = desc.to_ascii_lowercase();
     kind == MapKind::Adc
@@ -144,7 +158,7 @@ fn is_skip(desc: &str, kind: MapKind, bvals: &[Option<f64>]) -> bool {
 }
 
 impl ViewerApp {
-    /// MR series of the study shown in the active pane (or any pane), with plane and weighting.
+    /// MR/CT series of the study shown in the active pane (or any pane).
     pub(super) fn loc3d_candidates(&self) -> Vec<Cand> {
         let uid = std::iter::once(self.active).chain(0..self.views.len()).filter_map(|vi| self.views.get(vi).and_then(|v| v.series_uid.clone())).next();
         let Some(r) = uid.and_then(|u| self.find_series(&u)) else { return vec![] };
@@ -152,17 +166,19 @@ impl ViewerApp {
         study
             .series
             .iter()
-            .filter(|s| s.modality == "MR" || s.modality.is_empty())
+            .filter(|s| matches!(s.modality.as_str(), "MR" | "CT" | ""))
             .map(|s| {
                 let geoms = s.stack_geoms();
                 Cand {
                     uid: s.uid.clone(),
                     label: format!("{}{}", s.number.map(|n| format!("Se {n} ")).unwrap_or_default(), s.desc),
                     plane: series_plane(&geoms),
-                    weight: weight_of(&s.desc),
-                    post: is_post(&s.desc),
-                    skip: is_skip(&s.desc, s.kind, &s.stack_bvals()),
+                    weight: if s.modality == "CT" { Weight::Other } else { weight_of(&s.desc) },
+                    post: s.modality != "CT" && is_post(&s.desc),
+                    skip: if s.modality == "CT" { is_scout(&s.desc) } else { is_skip(&s.desc, s.kind, &s.stack_bvals()) },
                     images: s.image_count(),
+                    ct: s.modality == "CT",
+                    scout: is_scout(&s.desc),
                 }
             })
             .collect()
@@ -198,19 +214,32 @@ impl ViewerApp {
             .filter(|c| !c.skip && c.plane == Some(Plane::Ax) && Some(&c.uid) != ax.as_ref() && Some(c.weight) != ax_w && c.images >= 3)
             .min_by_key(|c| (if c.weight == Weight::Flair { 0u8 } else { 1 }, c.post as u8, -(c.images as i64)))
             .map(|c| c.uid.clone());
+        // CT: show the scout in pane 4, or another diagnostic series if no scout exists.
+        if list.iter().any(|c| c.ct) {
+            let selected = [&self.loc3d.ax, &self.loc3d.cor, &self.loc3d.sag];
+            self.loc3d.extra = ct_extra(&list, &selected);
+        }
     }
 
     /// AX | COR on top, SAG | pane 4 below; every pane on the middle of its stack, or at the point.
     pub(super) fn loc3d_layout(&mut self) {
-        if self.loc3d.ax.is_none() && self.loc3d.cor.is_none() && self.loc3d.sag.is_none() {
+        self.loc3d_layout_size(2, 2);
+    }
+
+    pub(super) fn loc3d_layout_size(&mut self, rows: usize, cols: usize) {
+        let list = self.loc3d_candidates();
+        let selected = [&self.loc3d.ax, &self.loc3d.cor, &self.loc3d.sag, &self.loc3d.extra];
+        if selected.iter().all(|u| u.is_none()) || selected.iter().filter_map(|u| u.as_ref()).any(|u| !list.iter().any(|c| &c.uid == u)) {
             self.loc3d_autopick();
+            self.loc3d.point = None;
+            self.loc3d.src = None;
         }
         let panes = [self.loc3d.ax.clone(), self.loc3d.cor.clone(), self.loc3d.sag.clone(), self.loc3d.extra.clone()];
         if panes.iter().all(|p| p.is_none()) {
-            self.message = "MRI 축상·관상·시상 시리즈를 찾지 못했습니다. 리본에서 직접 고르세요.".into();
+            self.message = "MRI/CT 축상·관상·시상 시리즈를 찾지 못했습니다. 리본에서 직접 고르세요.".into();
             return;
         }
-        self.set_layout(2, 2);
+        self.set_layout(rows, cols);
         for (vi, u) in panes.iter().enumerate() {
             if let Some(r) = u.as_ref().and_then(|u| self.find_series(u)) {
                 self.assign(vi, r);
@@ -218,13 +247,15 @@ impl ViewerApp {
                 self.views[vi].index = n / 2;
                 self.views[vi].color_on = false;
                 self.views[vi].tex_sig = None;
+            } else {
+                self.views[vi] = View::default();
             }
         }
         self.active = 0;
         if let Some(p) = self.loc3d.point {
             self.loc3d_move_all(p, None);
         }
-        self.message = "MRI 3D: [3D 위치]를 켜고 영상을 누르면 나머지 창이 그 위치로 이동합니다.".into();
+        self.message = "3D: [3D 위치]를 켜고 영상을 누르면 나머지 창이 그 위치로 이동합니다.".into();
     }
 
     /// Image `index` of pane `vi` nearest the point (a plane of the pane's own direction), and
@@ -404,6 +435,24 @@ mod tests {
 
     fn g(row: [f64; 3], col: [f64; 3], ipp: [f64; 3]) -> Geom {
         Geom { ipp, row, col, row_sp: 1.0, col_sp: 1.0, rows: 256, cols: 256 }
+    }
+
+    #[test]
+    fn ct_fourth_pane_prefers_single_image_scout_and_excludes_selected_planes() {
+        let candidate = |uid: &str, desc: &str, images| Cand {
+            uid: uid.into(), label: desc.into(), plane: Some(Plane::Ax),
+            weight: Weight::Other, post: false, skip: is_scout(desc),
+            images, ct: true, scout: is_scout(desc),
+        };
+        let list = vec![candidate("ax", "AXL", 300), candidate("other", "CTA", 100), candidate("scout", "Topogram", 1)];
+        let ax = Some("ax".into());
+        assert_eq!(ct_extra(&list, &[&ax]), Some("scout".into()));
+        assert_eq!(ct_extra(&list[..2], &[&ax]), Some("other".into()));
+        assert_eq!(ct_extra(&list[..1], &[&ax]), None);
+        for desc in ["SCOUT", "CT Localizer", "Surview", "Scanogram"] {
+            assert!(is_scout(desc));
+        }
+        assert!(!is_scout("COR ANGIO"));
     }
 
     #[test]

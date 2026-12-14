@@ -54,7 +54,7 @@ impl RibbonTab {
             RibbonTab::Cta => "CTA",
             RibbonTab::Fracture => "Fracture",
             RibbonTab::Infarct => "Infarct (DWI)",
-            RibbonTab::Mri3d => "MRI 3D",
+            RibbonTab::Mri3d => "3D",
             RibbonTab::SpineHu => "CT Bone",
             RibbonTab::View => "보기",
         }
@@ -254,7 +254,7 @@ impl ViewerApp {
                     RibbonTab::Hematoma => r.on_hover_text("T1·T2로 출혈 시기를 픽셀마다 판정해 색으로 표시"),
                     RibbonTab::Fracture => r.on_hover_text("CT 척추 압박골절: 척추체 앞·가운데·뒤 높이를 자동으로 재어 Genant 등급으로 표시"),
                     RibbonTab::Cta => r.on_hover_text("CT 혈관조영: 머리·목·몸통·다리 어디든 ROI로 잘라 MIP/3D로 보고, 혈관 단면 지름·협착을 잽니다"),
-                    RibbonTab::Mri3d => r.on_hover_text("MRI 축상·관상·시상(T1/T2)을 2×2로 놓고, 한 곳을 누르면 나머지 창이 같은 3D 위치로 이동해 마커로 표시"),
+                    RibbonTab::Mri3d => r.on_hover_text("MRI/CT 축상·관상·시상과 Scout를 배치하고, 한 곳을 누르면 나머지 창이 같은 3D 위치로 이동해 마커로 표시"),
                     RibbonTab::Infarct => r.on_hover_text("뇌 MRI 확산 강조 영상(DWI)과 ADC로 급성 경색(확산 제한)을 자동으로 찾고, 누른 위치가 경색인지 판정"),
                     RibbonTab::SpineHu => r.on_hover_text("CT 뼈 골질: 마우스를 올린 곳이나 그린 Bone ROI의 해면골 HU가 골절 위험이 높은지 낮은지 문헌 기준(근거 표기)으로 보여 주고, .BoneQuality 파일로 저장·다시 보기 (척추 자동 인식 없음)"),
                     RibbonTab::Brain => r.on_hover_text("머리 CT: 뇌 부피·BPF, 뇌실(Evans index 자동), 수두증·위축을 문헌 기준과 비교"),
@@ -1250,7 +1250,7 @@ impl ViewerApp {
                     }
                     ui.separator();
                     if list.is_empty() {
-                        ui.label("열린 MRI 검사가 없습니다");
+                        ui.label("열린 MRI/CT 검사가 없습니다");
                     }
                     // this plane first (T1 / T2 / FLAIR tags), then the rest of the study
                     let mut shown = Vec::new();
@@ -1279,13 +1279,15 @@ impl ViewerApp {
                         2 => self.loc3d.sag = u.clone(),
                         _ => self.loc3d.extra = u.clone(),
                     }
-                    // the pane shows the choice at once (2×2)
-                    if self.rows * self.cols == 4 {
+                    // Update the assigned pane in any layout, including currently hidden panes.
+                    {
                         if let Some(r) = u.as_ref().and_then(|u| self.find_series(u)) {
                             self.assign(which, r);
                             let n = self.views[which].stack.len();
                             self.views[which].index = n / 2;
                             self.loc3d_follow();
+                        } else {
+                            self.views[which] = View::default();
                         }
                     }
                     close_popup(ui);
@@ -1293,30 +1295,32 @@ impl ViewerApp {
             }
             column(ui, |ui| {
                 for (w, name) in [(Weight::T2, "T2 우선"), (Weight::T1, "T1 우선")] {
+                    if list.iter().all(|c| c.ct) { break; }
                     if ui.radio(self.loc3d.prefer == w, name).on_hover_text("자동 인식이 축상·관상·시상마다 이 강조 영상을 먼저 고릅니다").clicked() && self.loc3d.prefer != w {
                         self.loc3d.prefer = w;
                         self.loc3d_autopick();
-                        if self.rows * self.cols == 4 {
-                            self.loc3d_layout();
-                        }
+                        self.loc3d_layout_size(self.rows, self.cols);
                     }
                 }
-                if small(ui, "★", "자동 인식", false, "검사에서 축상·관상·시상 시리즈를 이름(T1·T2·FLAIR)과 영상 방향으로 찾습니다").clicked() {
+                if small(ui, "★", "자동 인식", false, "MRI/CT 검사에서 영상 방향으로 AX·COR·SAG를 찾고, CT는 창 4에 Scout를 우선 배치합니다").clicked() {
                     self.loc3d_autopick();
                 }
             });
-            column(ui, |ui| {
-                if small(ui, "⊞", "2×2 배치", false, "AX | COR / SAG | 창 4").clicked() {
-                    self.loc3d_layout();
-                }
-            });
+        });
+        group(ui, "화면 배치", |ui| {
+            for pair in [[("1×1", 1, 1), ("2×1", 2, 1)], [("1×2", 1, 2), ("2×2", 2, 2)]] {
+                column(ui, |ui| {
+                    for (label, rows, cols) in pair {
+                        if small(ui, "", label, self.rows == rows && self.cols == cols, "AX | COR / SAG | 창 4 (CT: Scout 우선)").clicked() {
+                            self.loc3d_layout_size(rows, cols);
+                        }
+                    }
+                });
+            }
         });
         group(ui, "3D 위치", |ui| {
             if big(ui, "⌖", "3D 위치", self.loc3d.mode, "켜고 영상을 누르면 그 점의 3D 좌표로 나머지 창이 이동하고, 모든 창에 마커로 표시합니다").clicked() {
                 self.loc3d.mode = !self.loc3d.mode;
-                if self.loc3d.mode && self.rows * self.cols != 4 && (self.loc3d.ax.is_some() || self.loc3d.cor.is_some() || self.loc3d.sag.is_some()) {
-                    self.loc3d_layout();
-                }
             }
             column(ui, |ui| {
                 ui.checkbox(&mut self.loc3d.cross, "십자선");
