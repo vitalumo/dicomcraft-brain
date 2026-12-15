@@ -169,6 +169,7 @@ impl ViewerApp {
                         let ci = render::thumbnail(f, c, w, img.monochrome1, 96);
                         let tex = ui.ctx().load_texture(format!("thumb-{uid}"), ci, TextureOptions::LINEAR);
                         self.thumbs.insert(uid, tex);
+                        if img.approx_bytes > 16 * 1024 * 1024 && !self.views.iter().any(|v|v.current().is_some_and(|k|k.0==key)) { self.dec.forget(&key); }
                     }
                 }
                 Entry::Failed(_) => {
@@ -430,7 +431,12 @@ impl ViewerApp {
                         let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
                         ui.painter().rect_filled(rect, 3.0, Color32::from_rgb(20, 22, 26));
                         if let Some(mid) = r.items.get(r.items.len() / 2) {
-                            want.push((r.uid.clone(), mid.key.clone()));
+                            let large = mid.geoms.first().is_some_and(|g| u64::from(g.rows)*u64::from(g.cols)>4_000_000);
+                            if self.ribbon_tab == RibbonTab::CtaV2 && large {
+                                ui.painter().text(rect.center(),Align2::CENTER_CENTER,"HD",FontId::proportional(14.0),Color32::GRAY);
+                            } else {
+                                want.push((r.uid.clone(), mid.key.clone()));
+                            }
                         }
                     }
                     ui.vertical(|ui| {
