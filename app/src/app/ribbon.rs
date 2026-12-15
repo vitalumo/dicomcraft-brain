@@ -38,6 +38,7 @@ pub(super) enum RibbonTab {
     Mri3d,
     /// CT bone: cancellous bone HU heat map on every CT image, vertebral bodies measured, fracture / fixation risk
     SpineHu,
+    CtaV2,
 }
 
 impl RibbonTab {
@@ -52,6 +53,7 @@ impl RibbonTab {
             RibbonTab::Xray => "Spine X-ray",
             RibbonTab::Brain => "CT Brain",
             RibbonTab::Cta => "CTA",
+            RibbonTab::CtaV2 => "CTAv2",
             RibbonTab::Fracture => "Fracture",
             RibbonTab::Infarct => "Infarct (DWI)",
             RibbonTab::Mri3d => "3D",
@@ -63,10 +65,10 @@ impl RibbonTab {
         self as u8
     }
     pub fn from_u8(v: u8) -> RibbonTab {
-        [RibbonTab::Home, RibbonTab::Measure, RibbonTab::Muscle, RibbonTab::Hematoma, RibbonTab::Tissue, RibbonTab::View, RibbonTab::Multi, RibbonTab::Xray, RibbonTab::Brain, RibbonTab::Cta, RibbonTab::Fracture, RibbonTab::Infarct, RibbonTab::Mri3d, RibbonTab::SpineHu].get(v as usize).copied().unwrap_or(RibbonTab::Home)
+        [RibbonTab::Home, RibbonTab::Measure, RibbonTab::Muscle, RibbonTab::Hematoma, RibbonTab::Tissue, RibbonTab::View, RibbonTab::Multi, RibbonTab::Xray, RibbonTab::Brain, RibbonTab::Cta, RibbonTab::Fracture, RibbonTab::Infarct, RibbonTab::Mri3d, RibbonTab::SpineHu, RibbonTab::CtaV2].get(v as usize).copied().unwrap_or(RibbonTab::Home)
     }
     fn is_analysis(self) -> bool {
-        matches!(self, RibbonTab::Muscle | RibbonTab::Hematoma | RibbonTab::Tissue | RibbonTab::Multi | RibbonTab::Xray | RibbonTab::Brain | RibbonTab::Cta | RibbonTab::Fracture | RibbonTab::Infarct | RibbonTab::SpineHu)
+        matches!(self, RibbonTab::Muscle | RibbonTab::Hematoma | RibbonTab::Tissue | RibbonTab::Multi | RibbonTab::Xray | RibbonTab::Brain | RibbonTab::Cta | RibbonTab::CtaV2 | RibbonTab::Fracture | RibbonTab::Infarct | RibbonTab::SpineHu)
     }
 }
 
@@ -82,6 +84,7 @@ pub(super) enum PanelCtx {
     Fracture,
     Infarct,
     SpineHu,
+
 }
 
 // ------------------------------------------------------------------------------------------
@@ -243,7 +246,7 @@ impl ViewerApp {
                 self.file_menu(ui, ctx);
             });
             ui.add_space(6.0);
-            let tabs: Vec<RibbonTab> = [RibbonTab::Home, RibbonTab::Measure, RibbonTab::Muscle, RibbonTab::Multi, RibbonTab::Hematoma, RibbonTab::Tissue, RibbonTab::Brain, RibbonTab::SpineHu, RibbonTab::Infarct, RibbonTab::Cta, RibbonTab::Fracture, RibbonTab::Xray, RibbonTab::Mri3d, RibbonTab::View]
+            let tabs: Vec<RibbonTab> = [RibbonTab::Home, RibbonTab::Measure, RibbonTab::Muscle, RibbonTab::Multi, RibbonTab::Hematoma, RibbonTab::Tissue, RibbonTab::Brain, RibbonTab::SpineHu, RibbonTab::Infarct, RibbonTab::Cta, RibbonTab::CtaV2, RibbonTab::Fracture, RibbonTab::Xray, RibbonTab::Mri3d, RibbonTab::View]
                 .into_iter()
                 .filter(|t| !t.is_analysis() || self.analysis())
                 .collect();
@@ -306,6 +309,7 @@ impl ViewerApp {
                         RibbonTab::Xray => self.ribbon_xray(ui),
                         RibbonTab::Brain => self.ribbon_brain(ui),
                         RibbonTab::Cta => self.ribbon_cta(ui),
+                        RibbonTab::CtaV2 => self.fusion_controls(ui),
                         RibbonTab::Fracture => self.ribbon_fracture(ui),
                         RibbonTab::SpineHu => self.ribbon_spinehu(ui),
                         RibbonTab::Infarct => self.ribbon_infarct(ui),

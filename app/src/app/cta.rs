@@ -148,6 +148,7 @@ impl ViewerApp {
         self.volren.force_mip = true;
         self.volren.mip_grey = true;
         self.volren_open(vi);
+        self.volren.quad = self.volren.open;
         if !self.volren.open || !crop {
             return;
         }
@@ -181,7 +182,7 @@ impl ViewerApp {
             return;
         }
         self.volren.crop = c;
-        self.message = if what.is_empty() { "ROI가 없어 시리즈 전체를 보입니다. 영상에 사각형 ROI를 그리고 다시 누르세요.".into() } else { format!("CTA 3D를 {}로 잘랐습니다.", what.join(" + ")) };
+        self.message = if what.is_empty() { "ROI가 없어 시리즈 전체를 보입니다. 단면의 ROI 테두리를 끌어 범위를 조절하세요.".into() } else { format!("CTA 3D를 {}로 잘랐습니다.", what.join(" + ")) };
     }
 
     pub(super) fn cta_panel(&mut self, ui: &mut egui::Ui) {

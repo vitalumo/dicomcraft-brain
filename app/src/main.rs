@@ -101,7 +101,7 @@ fn main() {
             "--test-multi-series" => test_multi = 3,
             "--tab" => {
                 // ribbon tab to open: home, measure, muscle, hema, view
-                start_tab = args.get(i + 1).and_then(|t| ["home", "measure", "muscle", "hema", "tissue", "view", "multi", "xray", "brain", "cta", "fracture", "infarct", "mri3d", "spinehu"].iter().position(|x| x == t || (t == "bone" && *x == "spinehu"))).map(|p| p as u8);
+                start_tab = args.get(i + 1).and_then(|t| ["home", "measure", "muscle", "hema", "tissue", "view", "multi", "xray", "brain", "cta", "fracture", "infarct", "mri3d", "spinehu", "ctav2"].iter().position(|x| x == t || (t == "bone" && *x == "spinehu"))).map(|p| p as u8);
                 i += 1;
             }
             "--r2-mask" => r2_mask = true,

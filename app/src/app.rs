@@ -21,6 +21,7 @@ use crate::hematoma;
 mod brain;
 mod cogpanel;
 mod cta;
+mod ctav2;
 mod fracture;
 mod spinehu;
 mod bonefile;
@@ -422,6 +423,7 @@ pub struct ViewerApp {
     brain: brain::BrainState,
     /// CT angiography: lumen cross-sections, ROI for the 3-D view
     cta: cta::CtaState,
+    fusion: ctav2::Fusion,
     test_drag_step: u32,
     test_drag_start: Option<Pos2>,
     /// vertebral compression fractures on CT
@@ -597,6 +599,7 @@ impl ViewerApp {
             test_xr: false,
             brain: brain::BrainState::default(),
             cta: cta::CtaState::default(),
+            fusion: Default::default(),
             test_drag_step: 0,
             test_drag_start: None,
             fracture: fracture::FractureState::default(),
@@ -4421,7 +4424,7 @@ impl eframe::App for ViewerApp {
         if let Some(path) = self.screenshot.clone() {
             ctx.request_repaint();
             // wait for folders given on the command line to be read and shown
-            let busy = self.lib.scanning > 0 || !self.pick.is_empty() || self.test_roi || self.test_bone || self.test_hema || self.test_auto || self.test_multi > 0 || self.auto_job.is_some() || self.test_3d || self.vol3d.busy() || self.test_xr || self.xr.pick_pending || self.test_vr || self.volren.busy() || self.test_brain || self.brain.busy() || self.test_brain_manual || self.fracture.busy() || self.spinehu.test || self.test_infarct || self.infarct.busy() || self.test_loc3d || self.loc3d.test_click.is_some();
+            let busy = self.lib.scanning > 0 || !self.pick.is_empty() || self.test_roi || self.test_bone || self.test_hema || self.test_auto || self.test_multi > 0 || self.auto_job.is_some() || self.test_3d || self.vol3d.busy() || self.test_xr || self.xr.pick_pending || self.fusion.busy() || self.test_vr || self.volren.busy() || self.test_brain || self.brain.busy() || self.test_brain_manual || self.fracture.busy() || self.spinehu.test || self.test_infarct || self.infarct.busy() || self.test_loc3d || self.loc3d.test_click.is_some();
             if busy {
                 self.shot_ready_at = self.frame_count + 90;
             }
@@ -4711,8 +4714,10 @@ impl eframe::App for ViewerApp {
                     // CTA check: grey MIP, optionally with bone removed ("bone")
                     self.volren.force_mip = true;
                     self.volren.bone_rm = m.contains("bone");
+                    self.cta_open_3d(a, false);
+                } else {
+                    self.volren_open(a);
                 }
-                self.volren_open(a);
             }
         }
         if self.test_xr && self.pick.is_empty() && self.lib.scanning == 0 && !self.lib.has_demo() && self.xr_test() {
@@ -4950,6 +4955,7 @@ impl eframe::App for ViewerApp {
         }
 
         egui::CentralPanel::default().frame(egui::Frame::none().fill(Color32::BLACK)).show(ctx, |ui| {
+            if self.ribbon_tab == RibbonTab::CtaV2 && self.analysis() { self.fusion_view(ui); return; }
             if self.volren.open && self.analysis() {
                 self.volren_ui(ui);
                 return;
