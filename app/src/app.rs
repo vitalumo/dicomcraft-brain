@@ -38,6 +38,7 @@ mod ribbon;
 mod timeline;
 mod search;
 mod discs;
+mod update;
 mod tissue;
 mod vol3d;
 mod volren;
@@ -449,6 +450,7 @@ pub struct ViewerApp {
     nav: nav::NavState,
     /// [💿 CD·DVD 여러 장] window
     discs: discs::DiscUi,
+    update: update::UpdateUi,
     /// last look at the PC's free memory (the image cache follows it)
     mem_checked: std::time::Instant,
     pub test_brain: bool,
@@ -627,6 +629,7 @@ impl ViewerApp {
             newdoc_pending: None,
             nav: nav::NavState::from_env(),
             discs: Default::default(),
+            update: Default::default(),
             mem_checked: std::time::Instant::now(),
             test_brain: false,
             test_brain_manual: false,
@@ -646,6 +649,7 @@ impl ViewerApp {
                 app.ribbon_collapsed = eframe::get_value::<bool>(st, "ribbon_collapsed").unwrap_or(false);
                 app.nav.mode = nav::NavMode::from_u8(eframe::get_value::<u8>(st, "nav_mode").unwrap_or(0));
                 app.nav.order = nav::NavOrder::from_u8(eframe::get_value::<u8>(st, "nav_order").unwrap_or(0));
+                app.update.auto = eframe::get_value::<bool>(st, "update_auto").unwrap_or(true);
                 // the right-hand panels follow the analysis tab that was open last time
                 match app.ribbon_tab {
                     RibbonTab::Hematoma => app.panel_ctx = PanelCtx::Hematoma,
@@ -4553,6 +4557,7 @@ impl eframe::App for ViewerApp {
             eframe::set_value(storage, "ribbon_collapsed", &self.ribbon_collapsed);
             eframe::set_value(storage, "nav_mode", &self.nav.mode.to_u8());
             eframe::set_value(storage, "nav_order", &self.nav.order.to_u8());
+            eframe::set_value(storage, "update_auto", &self.update.auto);
         }
         // has its own rule for the screenshot checks
         {
@@ -5133,12 +5138,24 @@ impl eframe::App for ViewerApp {
         if std::env::var_os("DV_TEST_LICENSE").is_some() {
             self.show_license = true;
         }
+        if std::env::var_os("DV_TEST_UPDATE").is_some() {
+            self.update.status = update::Status::Found(update::Rel {
+                version: "9.9.9".into(),
+                url: "https://example/Dicomcraft-neurospine-Setup-9.9.9.exe".into(),
+                sha256: Some("0".repeat(64)),
+                notes: "- .newdicom 저장 형식\n- 측정 Shift 맞춤\n- 마우스 위치 기준 확대".into(),
+                size: 12_600_000,
+            });
+            self.update.show = true;
+        }
         self.help_window(ctx);
         self.license_window(ctx);
         if std::mem::take(&mut self.nav.test_discs) {
             self.discs_open(ctx);
         }
         self.discs_window(ctx);
+        self.update_poll(ctx);
+        self.update_window(ctx);
         self.search_auto_open(ctx);
         // the image cache gives memory back while Windows is short of it (slow PCs)
         if self.mem_checked.elapsed() > std::time::Duration::from_secs(2) {

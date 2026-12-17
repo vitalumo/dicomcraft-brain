@@ -1858,6 +1858,10 @@ ZIP 기반이라 확장성이 높고, 열지 않아도 안을 들여다볼 수 �
             if big(ui, "ⓒ", "라이선스", self.show_license, "저작자·저작권·사용 허가 (윤선진 / Seon-Jin Yoon)").clicked() {
                 self.show_license = true;
             }
+            if big(ui, "🔄", "업데이트", self.update.show, "GitHub에서 새 버전을 확인하고, 있으면 눌러서 바로 설치합니다 (환자 정보는 보내지 않습니다)").clicked() {
+                let ctx = ui.ctx().clone();
+                self.update_open(&ctx);
+            }
         });
     }
 }
