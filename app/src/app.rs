@@ -2200,7 +2200,7 @@ impl ViewerApp {
             ui.add_space(4.0);
             ui.label(RichText::new(crate::license::MADE_WITH).small().color(Color32::from_gray(205)));
             ui.add_space(4.0);
-            ui.label(RichText::new("독점 프리웨어입니다. 무료로 쓸 수 있으나 소스 코드는 비공개이며, 수정·역공학·디컴파일·디스어셈블은 금지됩니다.").color(Color32::from_rgb(240, 200, 120)));
+            ui.label(RichText::new("무료로 쓸 수 있고 소스 코드는 공개(열람 가능)되어 있으나, 오픈 소스는 아닙니다. 저작권은 저작자에게 있으며 수정·재배포는 제한됩니다.").color(Color32::from_rgb(240, 200, 120)));
             ui.add_space(6.0);
             egui::ScrollArea::vertical().max_height(420.0).show(ui, |ui| {
                 ui.label(RichText::new(crate::license::FULL).monospace().small());

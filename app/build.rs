@@ -46,8 +46,8 @@ BEGIN
       VALUE "OriginalFilename", "dicom-viewer.exe"
       VALUE "CompanyName", "Seon-Jin Yoon"
       VALUE "LegalCopyright", "Copyright (C) 2026 Seon-Jin Yoon. All rights reserved."
-      VALUE "LegalTrademarks", "Proprietary. No reverse engineering, decompilation, or modification."
-      VALUE "Comments", "(C) Seon-Jin Yoon. Proprietary freeware; source closed; reverse engineering prohibited. Not a certified medical device; analysis module for research use."
+      VALUE "LegalTrademarks", "Source-available. Copyright reserved; no modification or redistribution without consent."
+      VALUE "Comments", "(C) Seon-Jin Yoon. Freeware, source-available (not open source); modification/redistribution restricted. Not a certified medical device; analysis module for research use."
     END
   END
   BLOCK "VarFileInfo"

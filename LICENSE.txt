@@ -1,7 +1,8 @@
 Dicomcraft-neurospine — 사용 허가 계약서 / END-USER LICENSE AGREEMENT
 
 저작자(Author) · 저작권자(Copyright holder): 윤선진 (Seon-Jin Yoon)
-Copyright (c) 2026 Seon-Jin Yoon. All rights reserved. 무단 복제·수정·역공학 금지.
+Copyright (c) 2026 Seon-Jin Yoon. All rights reserved.
+소스 공개(열람 가능) · 저작권 보유 · 무단 수정·재배포 금지. Source-available, not open source.
 이 소프트웨어는 윤선진(Seon-Jin Yoon)이 인공지능(AI)을 실행하여 여러 오픈소스 소프트웨어를 융합·활용해 만들었습니다.
 포함된 오픈소스의 저작권과 라이선스는 THIRD-PARTY.txt 에 있습니다. (This software was built by Seon-Jin Yoon by
 running AI to combine and build upon open-source software; see THIRD-PARTY.txt for their licences.)
@@ -15,37 +16,35 @@ running AI to combine and build upon open-source software; see THIRD-PARTY.txt f
 않으면 설치·실행·사용하지 마십시오.
 
 1. 무료 사용 (Freeware)
-   저작자는 개인·기관이 이 프로그램의 "공식 배포본"(저작자가 배포한, 수정되지 않은
-   설치 파일·실행 파일)을 무료로 내려받아 설치하고 사용하도록 허락합니다. 사용료는
-   없습니다. 이 허락은 비독점적이며, 저작자가 언제든 철회할 수 있습니다.
+   저작자는 개인·기관이 이 프로그램을 무료로 내려받아 설치하고 사용하도록 허락합니다.
+   사용료는 없습니다. 이 허락은 비독점적이며, 저작자가 언제든 철회할 수 있습니다.
 
-2. 소스 코드 비공개
-   이 프로그램은 오픈 소스가 아닙니다. 소스 코드는 저작자의 영업비밀이자 비공개
-   자료이며 제공되지 않습니다. 함께 쓰인 공개 소프트웨어(제3자 라이브러리)의 고지와
-   라이선스 전문은 설치 폴더의 THIRD-PARTY.txt 에 있으며, 그 부분에만 각 공개
-   라이선스가 적용됩니다. 그 밖의 모든 코드·리소스는 저작자의 저작물입니다.
+2. 소스 공개, 저작권 유보 (Source-available, 오픈 소스 아님)
+   이 프로그램의 소스 코드는 공개되어 누구나 열람하고 공부할 수 있습니다. 그러나 이것은
+   오픈 소스(자유로운 수정·재배포를 허락하는) 라이선스가 아닙니다. 소스를 공개한다고 해서
+   수정·2차적 저작물·재배포의 권리까지 함께 허락하는 것은 아니며, 저작권은 모두 저작자에게
+   있습니다. 함께 쓰인 공개 소프트웨어(제3자 라이브러리)의 고지와 라이선스 전문은
+   THIRD-PARTY.txt 에 있으며, 그 부분에만 각 공개 라이선스가 적용됩니다. 그 밖의 모든
+   코드·리소스는 저작자의 저작물입니다.
 
-3. 수정·역공학 금지
-   다음 행위를 금지합니다.
-   (가) 프로그램 또는 그 일부를 수정·번안·개작하거나 2차적 저작물을 만드는 행위
-   (나) 역공학(reverse engineering), 디스어셈블(disassemble), 디컴파일(decompile),
-        역어셈블, 소스 코드·알고리즘·자료 구조의 복원·추출을 시도하는 행위
-        (법률이 이러한 금지를 허용하지 않는 범위는 제외)
-   (다) 자동화 도구(예: Ghidra, IDA, rea, craftanything 등)를 포함한 어떤 방법으로든
-        위 (나)를 시도하는 행위
+3. 수정·2차적 저작물·재배포 제한
+   소스를 열람·학습하는 것은 자유이나, 저작자의 사전 서면 동의 없이 다음을 할 수 없습니다.
+   (가) 프로그램 또는 소스의 전부·일부를 수정·번안·개작하거나 2차적 저작물을 만드는 행위
+   (나) 수정본, 또는 소스로부터 빌드한 결과물을 배포·공개·판매·대여하는 행위
+   (다) 소스나 그 일부를 다른 프로젝트에 포함시키거나 다른 라이선스로 다시 배포하는 행위
    (라) 저작권 표시·저작자 표시·이 계약서·내장된 고지를 제거·변경·은폐하는 행위
-   (마) 프로그램의 보호·점검 수단을 무력화·우회하는 행위
+   (소스가 공개되어 있으므로 역공학·디컴파일은 따로 제한하지 않습니다.)
 
 4. 배포
-   수정하지 않은 "공식 배포본" 전체(설치 파일)를 무상으로 그대로 전달하는 것은
-   허용합니다. 단, 모든 저작권 표시와 이 계약서를 함께 포함해야 합니다. 프로그램을
-   수정하여 배포하거나, 유료로 판매·대여하거나, 다른 제품에 포함시키려면 저작자의
-   사전 서면 동의가 필요합니다.
+   수정하지 않은 "공식 배포본"(저작자가 배포한 설치 파일·실행 파일)을 무상으로 그대로
+   전달하는 것은 허용합니다. 단, 모든 저작권 표시와 이 계약서를 함께 포함해야 합니다.
+   프로그램이나 소스를 수정하여 배포하거나, 유료로 판매·대여하거나, 다른 제품에
+   포함시키려면 저작자의 사전 서면 동의가 필요합니다.
 
 5. 저작권 유보
-   이 계약서로 명시적으로 허락한 것 외의 모든 권리는 저작자에게 유보됩니다. 이
-   계약서는 프로그램의 소유권이나 지식재산권을 이전하지 않으며, 사용 권한만
-   제한적으로 부여합니다.
+   이 계약서로 명시적으로 허락한 것 외의 모든 권리는 저작자에게 유보됩니다. 소스를
+   공개하거나 열람을 허용하는 것은 저작권의 포기가 아닙니다. 이 계약서는 프로그램의
+   소유권이나 지식재산권을 이전하지 않으며, 제한된 사용·열람 권한만 부여합니다.
 
 6. 의료기기 아님 · 책임 제한
    이 프로그램은 의료기기 허가·인증을 받은 제품이 아니며, 진단·치료 목적의 의료기기가
@@ -56,8 +55,8 @@ running AI to combine and build upon open-source software; see THIRD-PARTY.txt f
    책임은 사용자(및 해당 분야 전문가)에게 있습니다.
 
 7. 계약 위반 · 종료
-   이 계약을 위반하면 사용 허락은 자동으로 종료되며, 사용자는 프로그램의 모든 사본을
-   즉시 삭제해야 합니다. 저작자는 위반에 대해 법적 구제를 구할 수 있습니다.
+   이 계약을 위반하면 사용 허락은 자동으로 종료되며, 사용자는 프로그램의 모든 사본과
+   수정·파생물을 즉시 삭제해야 합니다. 저작자는 위반에 대해 법적 구제를 구할 수 있습니다.
 
 8. 준거법
    이 계약은 대한민국 법률에 따라 해석됩니다.
@@ -73,33 +72,36 @@ All copyright in this software (the "Program") belongs entirely to Seon-Jin Yoon
 below. If you do not agree, do not install, run, or use it.
 
 1. Freeware. The Author grants you a non-exclusive, revocable, royalty-free
-   license to download, install, and use the Author's official, unmodified
-   distribution (installer and executables) at no charge.
+   license to download, install, and use the Program at no charge.
 
-2. Closed source. The Program is not open source. Its source code is the
-   Author's confidential trade secret and is not provided. Third-party open-
-   source components are listed in THIRD-PARTY.txt, and their respective open-
-   source licenses apply only to those components. All other code and resources
-   are the Author's work.
+2. Source-available, not open source. The source code is published and anyone may
+   read and study it. This is NOT an open-source license: making the source
+   available does not grant any right to modify, create derivative works from, or
+   redistribute it, and all copyright is reserved by the Author. Third-party open-
+   source components are listed in THIRD-PARTY.txt, and their respective licenses
+   apply only to those components. All other code and resources are the Author's.
 
-3. No modification or reverse engineering. You may not modify, adapt, translate,
-   or create derivative works of the Program; and you may not reverse engineer,
-   disassemble, decompile, or otherwise attempt to derive or extract its source
-   code, algorithms, or data structures, by any means (including tools such as
-   Ghidra, IDA, rea, or craftanything), except to the extent such a prohibition
-   is not permitted by applicable law. You may not remove, alter, or conceal any
-   copyright notice, author attribution, this agreement, or any embedded notice,
-   nor circumvent any protection or integrity measure of the Program.
+3. No modification, derivative works, or redistribution. You may read and study
+   the source, but without the Author's prior written consent you may not:
+   (a) modify, adapt, or create derivative works of the Program or its source;
+   (b) distribute, publish, sell, or rent modified versions or any build made
+       from the source;
+   (c) incorporate the source or any part of it into another project, or
+       redistribute it under a different license;
+   (d) remove, alter, or conceal any copyright notice, author attribution, this
+       agreement, or any embedded notice.
+   (Because the source is public, reverse engineering is not separately restricted.)
 
 4. Distribution. You may pass along the complete, unmodified official
-   distribution free of charge, provided all copyright notices and this
-   agreement are included. Distributing a modified version, selling or renting
-   the Program, or bundling it into another product requires the Author's prior
-   written consent.
+   distribution (the Author's installer/executables) free of charge, provided all
+   copyright notices and this agreement are included. Distributing a modified
+   version or the source, selling or renting the Program, or bundling it into
+   another product requires the Author's prior written consent.
 
 5. Reservation of rights. All rights not expressly granted here are reserved by
-   the Author. This agreement grants a limited license to use the Program and
-   transfers no ownership or intellectual-property rights.
+   the Author. Publishing the source is not a waiver of copyright. This agreement
+   transfers no ownership or intellectual-property rights and grants only a
+   limited right to use and to view the source.
 
 6. Not a medical device; disclaimer of warranty and liability. The Program is
    not an approved/certified medical device and is not intended for diagnosis or
@@ -110,7 +112,8 @@ below. If you do not agree, do not install, run, or use it.
    responsible for any final judgment.
 
 7. Termination. Any breach automatically terminates this license; you must then
-   delete all copies. The Author may pursue all available legal remedies.
+   delete all copies and any modifications or derivatives. The Author may pursue
+   all available legal remedies.
 
 8. Governing law. This agreement is governed by the laws of the Republic of
    Korea.

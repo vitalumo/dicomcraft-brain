@@ -106,5 +106,5 @@ Dicomcraft-neurospine 사용 안내
 
 [저작권]
  - 저작자: 윤선진 (Seon-Jin Yoon) · Copyright (c) 2026 Seon-Jin Yoon. All rights reserved.
- - 독점 프리웨어: 무료 사용 가능, 소스 비공개, 수정·역공학 금지 (자세한 내용은 LICENSE.txt / [보기]>[ⓒ 라이선스])
+ - 프리웨어: 무료 사용 가능 · 소스 공개(열람 가능, 오픈소스 아님) · 저작권 보유 · 수정·재배포 제한 (LICENSE.txt / [보기]>[ⓒ 라이선스])
  - 제작: 윤선진이 인공지능(AI)을 실행해 여러 오픈소스를 융합하여 만들었습니다 (오픈소스 라이선스는 THIRD-PARTY.txt)

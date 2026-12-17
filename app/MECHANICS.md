@@ -898,3 +898,13 @@ MRI 3D tab (`app/loc3d.rs`, plain viewer too):
   build upon open-source components, whose licences are in THIRD-PARTY.txt.
 - **PACSPLUS** quick-open button and file-menu entry removed (ribbon 열기 group / file menu), and the
   `pacsplus_image_dir` helper (which read `C:\PACSPLUS\PPW 5.1\PacsPlus.ini`) deleted.
+
+## Policy change: source-available (public) instead of closed (round 34, 1.18.0)
+
+- The project is now published publicly (source-available), so the licence was made consistent:
+  `LICENSE.txt` clause 2 is "source-available, not open source" and clause 3 restricts modification,
+  derivative works and redistribution (reverse-engineering is no longer restricted, since the source
+  is public). The same wording was updated in `license::BANNER`, the ⓒ licence window intro
+  (`app.rs`), the EXE version resource (`build.rs` LegalTrademarks/Comments), `notice-ko.txt` and
+  `README-ko.txt`. Copyright is still reserved by Seon-Jin Yoon; it remains freeware; the honest
+  AI/open-source attribution (`license::MADE_WITH`) is unchanged.
