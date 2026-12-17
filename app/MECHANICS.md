@@ -785,3 +785,60 @@ MRI 3D tab (`app/loc3d.rs`, plain viewer too):
   L-spine CT (image 1): ROI A 149 ± 34 HU (osteopenia), B 163 ± 38 HU; a file whose paths were broken reopened
   from the embedded copy with the zoom and the ROI order restored. `cargo test` includes a base64 round trip.
 
+
+## Study list modes, time line view, Cobb angle, study search, several discs at once, ECG waveforms (round 31, 1.17.0)
+
+- **List modes** (`app/nav.rs`): 날짜순 (studies by date, newest first, by year), 병원별 (one block per hospital,
+  each with its own background colour from a fixed list, studies by date inside), 환자별 (patient → studies).
+  Order: newest / oldest first or 직접 (custom order kept in `nav.custom` by study UID; ▲ ▼ on each study or
+  its right-click menu). Hospital filter as before. The modality filter of round 27 is replaced by the search.
+- **Time line** (`app/timeline.rs`, Ctrl+T or the ribbon/list button): one row per hospital, one column per date,
+  a card per study (date, description, modality chips, up to 4 thumbnails, series and image count). Clicking a card
+  opens its first series in the active pane and goes back to the images (the list scrolls to and opens that study);
+  clicking a thumbnail opens that series. Esc or [◀ 영상으로 돌아가기] goes back.
+- **Cobb angle** (`annot.rs`, tool C, Measure ribbon): drag a line along the upper end vertebra's endplate, then a
+  second along the lower one (Esc cancels). `cobb_deg` takes both directions pointing right (so the order the ends
+  were drawn in does not matter) and gives 0–180° with pixel spacing applied. A faint dashed construction shows
+  which angle was measured: if the lines (extended) meet near the image, the extensions to the crossing and an arc
+  between them; otherwise perpendiculars from the line midpoints with right-angle marks and the arc where they
+  cross; the label ("Cobb 38.5°") sits on the arc's bisector. Saved in `rois.ron` as `SShape::Cobb([f32; 8])`.
+- **Search** (`study_search.rs` rules, `app/search.rs` UI): a box and keyword buttons above the list (and a wider
+  row on the time line). 16 keywords in two groups — kind (MRI, CT, X-ray, 초음파, EKG, 유방촬영, 혈관조영,
+  PET·핵의학, 골밀도) and part (흉부, 뇌·머리, 척추, 복부, 골반·고관절, 팔다리, 심장) — each matched on modality,
+  Body Part Examined and whole words in the study / series descriptions; typed words map to keywords through
+  aliases in Korean and English (cxr → X-ray + 흉부, 심초음파 → 초음파 + 심장, "흉부ct" is split), other words
+  match the hospital, date (2023, 2023-05), description, patient, disc label. Within a group: OR; across groups
+  and words: AND; the series found are the intersection per series. Buttons show how many studies each finds.
+  Results: the list and time line show only matching studies, matching series marked yellow and opened; when the
+  query rests 0.6 s and the active pane is not a result, the newest result opens. F3 / Shift+F3 (◀ ▶) go through
+  the results in time order (the yellow bar above the panes says which, "결과 i/n"); [⊞ 4건 나란히] opens up to
+  four results ending at the current one in 1×2 / 2×2, oldest top left. Hits are cached per (query, library
+  generation) and recomputed at most ~3×/s while discs are still being read.
+- **Several discs at once** (`library.rs` `ScanJob` / `Source` / `run_job`, `drives.rs`, `app/discs.rs`): each disc
+  or folder is a source with its own thread pool (2 readers per CD·DVD, ≤3 per USB, 4 per network share, local
+  disks share the cores), its own progress (listing → reading → done / stopped), ✖ to stop it, and a row at the top
+  of the list. [💿 CD·DVD] lists drives with media (`GetLogicalDrives` / `GetDriveTypeW` /
+  `GetVolumeInformationW`, error dialogs off), earlier copies and added folders. Default: each file is copied to
+  `%LOCALAPPDATA%\DicomViewer\discs\<label>_<serial>\` (`.part` then rename, equal size skipped) and the copy is
+  indexed, so discs can be swapped and the same disc reopens from its copy. Every disc read is watched (volume
+  serial, 1 s): when it is taken out, items read straight from it (all of them without copying, else only the files
+  that failed to copy) leave the list, the panes showing them are emptied and every decoded image and thumbnail is
+  dropped, so another disc's files at the same paths are never shown under the old study; read again, they return.
+  Files already read (hashed path set) are skipped when a disc or folder is read again.
+- **Memory on slow PCs**: indexing reads headers only (stop before pixels); an image is a few hundred bytes in the
+  list (`frame_of_ref` shared per series as `Arc<str>`, paths shrunk), problems are capped at 20 000 (count of the
+  rest kept, the panel lays out only the rows on screen). Decoded-image cache = RAM/8 within 160 MB – 1.4 GB;
+  every 2 s `Decoder::adapt` shrinks it while Windows has < 10 % memory free and restores it above 20 % (status-bar
+  hover shows the limit). Thumbnails are asked for only by cards on screen, and a decode > 4 MB made only for a
+  thumbnail is released at once. Reader threads run at below-normal priority; the list is re-sorted incrementally.
+- **ECG** (`ecg.rs`): DICOM Waveform objects (12-lead, general ECG …; SOP class 1.2.840.10008.5.1.4.1.1.9.*) used
+  to be dropped. The rhythm group (else the largest) is read (8/16/32-bit, sensitivity, correction, baseline,
+  units), lead names normalised ("Lead I (Einthoven)" → I), III / aVR / aVL / aVF derived from I and II when
+  missing, and drawn on ECG paper as an RGB image: 25 mm/s, 10 mm/mV, 1 / 5 mm grid, 1 mV calibration pulse,
+  3 × 4 layout of 2.5 s plus a 10 s II rhythm strip (other records: one row per channel, ≤ 24, first 10 s).
+  Series description falls back to "심전도 12유도" / "심전도 n채널"; EKG search finds them by modality ECG.
+- Checks: `cargo test` (study_search keywords and aliases, ecg leads and drawing, drives names and copying,
+  `library::disc_copied_while_read`: copy, re-read skip, disc taken out with and without copying, Cobb values).
+  Screens: `DV_TEST_NAV=<tokens> dicom-viewer <folders…> --screenshot out.png` with tokens date | site | patient |
+  old | timeline | move | click<n> | q:<words> | k:<button> | f3x<n> | sbs | discs | sources;
+  `DV_TEST_COBB="x1,y1,x2,y2;x3,y3,x4,y4|…"` (fractions of the image) adds Cobb measurements to pane 1.

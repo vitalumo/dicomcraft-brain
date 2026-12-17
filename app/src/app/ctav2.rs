@@ -714,7 +714,7 @@ impl ViewerApp {
                 if frame.is_empty()
                     || inputs
                         .iter()
-                        .any(|s| s.items.iter().any(|i| i.frame_of_ref != frame))
+                        .any(|s| s.items.iter().any(|i| *i.frame_of_ref != *frame))
                 {
                     self.fusion.status = "공통 DICOM Frame of Reference가 필요합니다.".into();
                     return;

@@ -34,6 +34,9 @@ mod multi;
 mod nav;
 mod nifti_io;
 mod ribbon;
+mod timeline;
+mod search;
+mod discs;
 mod tissue;
 mod vol3d;
 mod volren;
@@ -343,6 +346,8 @@ pub struct ViewerApp {
     metric_off: std::collections::HashSet<(MapKind, &'static str)>,
     cine_fps: f32,
     thumbs: HashMap<String, TextureHandle>,
+    /// series whose thumbnail was asked for, oldest first (to drop the oldest when there are many)
+    thumb_order: std::collections::VecDeque<String>,
     screenshot: Option<PathBuf>,
     frame_count: u64,
     shot_requested: bool,
@@ -439,6 +444,10 @@ pub struct ViewerApp {
     /// file clicked in Explorer: its series is shown at that image once read
     pub focus_file: Option<PathBuf>,
     nav: nav::NavState,
+    /// [💿 CD·DVD 여러 장] window
+    discs: discs::DiscUi,
+    /// last look at the PC's free memory (the image cache follows it)
+    mem_checked: std::time::Instant,
     pub test_brain: bool,
     test_brain_manual: bool,
     /// NIfTI files whose saved annotations were already looked at
@@ -540,6 +549,7 @@ impl ViewerApp {
             metric_off: Default::default(),
             cine_fps: 10.0,
             thumbs: HashMap::new(),
+            thumb_order: Default::default(),
             screenshot,
             frame_count: 0,
             shot_requested: false,
@@ -610,7 +620,9 @@ impl ViewerApp {
             test_loc3d: false,
             inbox: None,
             focus_file: None,
-            nav: nav::NavState::default(),
+            nav: nav::NavState::from_env(),
+            discs: Default::default(),
+            mem_checked: std::time::Instant::now(),
             test_brain: false,
             test_brain_manual: false,
             nii_seen: Default::default(),
@@ -627,6 +639,8 @@ impl ViewerApp {
                 app.r2_mask_thr = eframe::get_value::<f64>(st, "r2_mask_thr").unwrap_or(0.0);
                 app.ribbon_tab = RibbonTab::from_u8(eframe::get_value::<u8>(st, "ribbon_tab").unwrap_or(0));
                 app.ribbon_collapsed = eframe::get_value::<bool>(st, "ribbon_collapsed").unwrap_or(false);
+                app.nav.mode = nav::NavMode::from_u8(eframe::get_value::<u8>(st, "nav_mode").unwrap_or(0));
+                app.nav.order = nav::NavOrder::from_u8(eframe::get_value::<u8>(st, "nav_order").unwrap_or(0));
                 // the right-hand panels follow the analysis tab that was open last time
                 match app.ribbon_tab {
                     RibbonTab::Hematoma => app.panel_ctx = PanelCtx::Hematoma,
@@ -920,6 +934,7 @@ impl ViewerApp {
         self.lib.clear();
         self.dec.clear();
         self.thumbs.clear();
+        self.thumb_order.clear();
         // ROIs stay (they are kept between sessions and shown again when the files are reopened)
         self.save_rois();
         self.annots.selected = None;
@@ -927,6 +942,10 @@ impl ViewerApp {
         for v in &mut self.views {
             *v = View::default();
         }
+        self.nav.timeline = false;
+        self.nav.custom.clear();
+        self.nav.tl_focus = None;
+        self.nav.hits = None;
         self.message = "모든 영상을 닫았습니다.".into();
     }
 
@@ -1097,12 +1116,16 @@ impl ViewerApp {
                 .weak(),
         );
         ui.separator();
-        egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+        if self.lib.problems_more > 0 {
+            ui.label(RichText::new(format!("목록에는 처음 {}건만 두었습니다 (메모리 절약). 그 밖에 {}건 더 있습니다.", self.lib.problems.len(), self.lib.problems_more)).small().color(Color32::from_rgb(240, 200, 90)));
+        }
+        // only the rows on screen are laid out (a disc can give thousands)
+        let rows: Vec<usize> = (0..self.lib.problems.len()).filter(|&i| !self.errors_only || self.lib.problems[i].kind == ProblemKind::Error).collect();
+        let row_h = ui.text_style_height(&egui::TextStyle::Body) + ui.spacing().item_spacing.y;
+        egui::ScrollArea::both().auto_shrink([false, false]).show_rows(ui, row_h, rows.len(), |ui, range| {
             egui::Grid::new("problems").striped(true).num_columns(3).show(ui, |ui| {
-                for p in &self.lib.problems {
-                    if self.errors_only && p.kind != ProblemKind::Error {
-                        continue;
-                    }
+                for &i in &rows[range] {
+                    let p = &self.lib.problems[i];
                     let (txt, col) = match p.kind {
                         ProblemKind::Error => ("오류", Color32::from_rgb(255, 110, 100)),
                         ProblemKind::Warning => ("주의", Color32::from_rgb(240, 200, 90)),
@@ -1195,6 +1218,8 @@ impl ViewerApp {
                 Some(Tool::Annot(AnnTool::Freehand))
             } else if i.key_pressed(Key::X) {
                 Some(Tool::Erase)
+            } else if i.key_pressed(Key::C) {
+                Some(Tool::Annot(AnnTool::Cobb))
             } else {
                 None
             };
@@ -1209,6 +1234,22 @@ impl ViewerApp {
                 tool_key,
             )
         });
+        if ctx.input(|i| i.modifiers.command && i.key_pressed(Key::T)) && !self.lib.patients.is_empty() {
+            let on = !self.nav.timeline;
+            self.nav_set_timeline(on);
+        }
+        // search: Ctrl+F to the search box, F3 / Shift+F3 through the results
+        if ctx.input(|i| i.modifiers.command && i.key_pressed(Key::F)) {
+            self.nav.focus_search = true;
+        }
+        if let Some(back) = ctx.input(|i| i.key_pressed(Key::F3).then_some(i.modifiers.shift)) {
+            if self.nav.query.is_empty() {
+                self.nav.focus_search = true;
+                self.message = "먼저 찾을 말을 쓰거나 버튼(MRI, CT, X-ray, EKG, 흉부 …)을 누르세요.".into();
+            } else {
+                self.search_apply(if back { search::SearchAct::Prev } else { search::SearchAct::Next });
+            }
+        }
         if self.analysis() && ctx.input(|i| !i.modifiers.command && i.key_pressed(Key::Q)) {
             self.show_quant = !self.show_quant;
             self.panel_ctx = PanelCtx::Muscle;
@@ -1611,7 +1652,13 @@ impl ViewerApp {
                 let primary_click = resp.clicked_by(PointerButton::Primary);
                 if primary_click && angle_pending {
                     if let Some(d) = self.views[vi].draft.take() {
-                        self.annots.add(akey.clone(), Shape::Angle(d.pts[0], d.pts[1], p));
+                        if d.tool == AnnTool::Cobb {
+                            // the second Cobb line is dragged, not clicked
+                            self.views[vi].draft = Some(d);
+                            self.message = "Cobb 각: 둘째 종판 선을 끌어서 그리세요 (Esc 취소)".into();
+                        } else {
+                            self.annots.add(akey.clone(), Shape::Angle(d.pts[0], d.pts[1], p));
+                        }
                     }
                 } else if let Some(id) = if self.show_annots { self.annots.hit(&akey, p, tol) } else { None } {
                     self.annots.selected = Some((akey.clone(), id));
@@ -1643,8 +1690,11 @@ impl ViewerApp {
                     self.views[vi].last_drag_img = Some(now);
                     self.annots.move_selected(now - start);
                 } else if let Some(t) = ann_tool {
-                    if !angle_pending && matches!(t, AnnTool::Line | AnnTool::Angle | AnnTool::Rect | AnnTool::Ellipse | AnnTool::Arrow | AnnTool::Freehand) {
+                    if !angle_pending && matches!(t, AnnTool::Line | AnnTool::Angle | AnnTool::Rect | AnnTool::Ellipse | AnnTool::Arrow | AnnTool::Freehand | AnnTool::Cobb) {
                         self.views[vi].draft = Some(Draft { tool: t, pts: vec![start, now], waiting: false });
+                    } else if let Some(d) = self.views[vi].draft.as_mut().filter(|d| d.tool == AnnTool::Cobb && d.waiting && d.pts.len() == 2) {
+                        // Cobb: the second line
+                        d.pts.extend([start, now]);
                     }
                 }
             }
@@ -1663,6 +1713,8 @@ impl ViewerApp {
                         }
                     } else if !d.waiting && d.pts.len() == 2 {
                         d.pts[1] = p;
+                    } else if d.tool == AnnTool::Cobb && d.pts.len() == 4 {
+                        d.pts[3] = p;
                     }
                 }
             }
@@ -1677,7 +1729,17 @@ impl ViewerApp {
                         self.add_roi(akey.clone(), Shape::Poly(d.pts));
                     }
                 } else if d.waiting {
-                    self.views[vi].draft = Some(d);
+                    if d.tool == AnnTool::Cobb && d.pts.len() == 4 {
+                        if (d.pts[3] - d.pts[2]).length() * scale_px > 3.0 {
+                            self.annots.add(akey.clone(), Shape::Cobb(d.pts[0], d.pts[1], d.pts[2], d.pts[3]));
+                            self.message = "Cobb 각을 쟀습니다. 점선 호가 잰 각입니다.".into();
+                        } else {
+                            d.pts.truncate(2);
+                            self.views[vi].draft = Some(d);
+                        }
+                    } else {
+                        self.views[vi].draft = Some(d);
+                    }
                 } else if (d.pts[1] - d.pts[0]).length() * scale_px > 3.0 {
                     let (a, b) = (d.pts[0], d.pts[1]);
                     match d.tool {
@@ -1685,6 +1747,11 @@ impl ViewerApp {
                             d.waiting = true;
                             self.views[vi].draft = Some(d);
                             self.message = "각도: 세 번째 점을 클릭하세요 (Esc 취소)".into();
+                        }
+                        AnnTool::Cobb => {
+                            d.waiting = true;
+                            self.views[vi].draft = Some(d);
+                            self.message = "Cobb 각: 이제 아래쪽 끝 척추의 종판을 따라 둘째 선을 끄세요 (Esc 취소)".into();
                         }
                         AnnTool::Line => {
                             self.add_roi(akey.clone(), Shape::Line(a, b));
@@ -1855,7 +1922,8 @@ impl ViewerApp {
                 let (a, b) = (d.pts[0], d.pts[1]);
                 let preview = match d.tool {
                     AnnTool::Angle if d.waiting => ptr_img.map(|c| Shape::Angle(a, b, c)).unwrap_or(Shape::Line(a, b)),
-                    AnnTool::Angle | AnnTool::Line => Shape::Line(a, b),
+                    AnnTool::Cobb if d.pts.len() == 4 => Shape::Cobb(a, b, d.pts[2], d.pts[3]),
+                    AnnTool::Angle | AnnTool::Line | AnnTool::Cobb => Shape::Line(a, b),
                     AnnTool::Rect => Shape::Rect(a, b),
                     AnnTool::Ellipse => Shape::Ellipse(a, b),
                     AnnTool::Freehand => Shape::Poly(d.pts.clone()),
@@ -2072,6 +2140,7 @@ impl ViewerApp {
                     ("W  P  Z  M", "W/L · 이동 · 확대 · 돋보기 도구"),
                     ("S", "선택 도구 (측정/주석 고르기·옮기기)"),
                     ("L  G  B  E  D  T  X", "길이 · 각도 · 사각형 · 타원 · 자유 ROI · 글자 · 부분 지우기"),
+                    ("C", "Cobb 각 (종판 선 두 개를 차례로 끌기, 점선 호 = 잰 각)"),
                     ("Q", "정량 분석 패널 열기/닫기"),
                     ("Delete", "선택한 측정/주석 지우기"),
                     ("Ctrl + Z", "측정/주석 되돌리기"),
@@ -2080,6 +2149,9 @@ impl ViewerApp {
                     ("I  R  F", "반전 · 원래대로 · 화면에 맞춤"),
                     ("Space", "연속 재생 / 정지"),
                     ("Ctrl + O  /  Ctrl + S", "파일 열기  /  현재 화면 그림 저장"),
+                    ("Ctrl + T", "타임라인 열기 / 닫기 (검사를 누르면 그 영상으로)"),
+                    ("Ctrl + F", "검사 찾기 (MRI, CT, x-ray, EKG, chest, 병원, 2023 …)"),
+                    ("F3  /  Shift + F3", "찾은 검사 중 다음(최근) / 이전(과거)"),
                 ] {
                     ui.label(RichText::new(k).strong());
                     ui.label(d);
@@ -4381,6 +4453,25 @@ impl eframe::App for ViewerApp {
     /// Test hook (DV_TEST_DRAG=1): once the first Evans marker is on screen, press on it, move
     /// 60 points left over several frames and release, through egui's own input.
     fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
+        // DV_TEST_NAV=...,click<n>: click the header of the n-th card on screen of the time line
+        if let Some((n, step)) = self.nav.test_click {
+            if self.lib.scanning == 0 && !self.lib.has_demo() && self.nav.timeline && self.frame_count > 30 {
+                if let Some(r) = self.nav.tl_cards.get(n).or(self.nav.tl_cards.last()).copied() {
+                    let pos = r.min + egui::Vec2::new(r.width() * 0.5, 12.0);
+                    let ev = match step {
+                        0 => egui::Event::PointerMoved(pos),
+                        1 => egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed: true, modifiers: Default::default() },
+                        _ => egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed: false, modifiers: Default::default() },
+                    };
+                    raw.events.push(ev);
+                    self.nav.test_click = if step >= 2 { None } else { Some((n, step + 1)) };
+                    eprintln!("test click on time line card at {pos:?} (step {step})");
+                }
+            } else if !self.nav.timeline && self.lib.scanning == 0 && !self.lib.has_demo() && self.frame_count > 30 {
+                self.nav.test_click = None;
+            }
+            ctx.request_repaint();
+        }
         if std::env::var("DV_TEST_DRAG").is_err() {
             return;
         }
@@ -4410,6 +4501,8 @@ impl eframe::App for ViewerApp {
             eframe::set_value(storage, "r2_mask_thr", &self.r2_mask_thr);
             eframe::set_value(storage, "ribbon_tab", &self.ribbon_tab.to_u8());
             eframe::set_value(storage, "ribbon_collapsed", &self.ribbon_collapsed);
+            eframe::set_value(storage, "nav_mode", &self.nav.mode.to_u8());
+            eframe::set_value(storage, "nav_order", &self.nav.order.to_u8());
         }
         // has its own rule for the screenshot checks
         {
@@ -4424,7 +4517,7 @@ impl eframe::App for ViewerApp {
         if let Some(path) = self.screenshot.clone() {
             ctx.request_repaint();
             // wait for folders given on the command line to be read and shown
-            let busy = self.lib.scanning > 0 || !self.pick.is_empty() || self.test_roi || self.test_bone || self.test_hema || self.test_auto || self.test_multi > 0 || self.auto_job.is_some() || self.test_3d || self.vol3d.busy() || self.test_xr || self.xr.pick_pending || self.fusion.busy() || self.test_vr || self.volren.busy() || self.test_brain || self.brain.busy() || self.test_brain_manual || self.fracture.busy() || self.spinehu.test || self.test_infarct || self.infarct.busy() || self.test_loc3d || self.loc3d.test_click.is_some();
+            let busy = self.lib.scanning > 0 || !self.pick.is_empty() || self.test_roi || self.test_bone || self.test_hema || self.test_auto || self.test_multi > 0 || self.auto_job.is_some() || self.test_3d || self.vol3d.busy() || self.test_xr || self.xr.pick_pending || self.fusion.busy() || self.test_vr || self.volren.busy() || self.test_brain || self.brain.busy() || self.test_brain_manual || self.fracture.busy() || self.spinehu.test || self.test_infarct || self.infarct.busy() || self.test_loc3d || self.loc3d.test_click.is_some() || self.nav.test_click.is_some();
             if busy {
                 self.shot_ready_at = self.frame_count + 90;
             }
@@ -4493,10 +4586,13 @@ impl eframe::App for ViewerApp {
         self.bq_step();
 
         if self.lib.poll() {
+            // (a disc taken out: its decoded images go before the panes are filled again)
+            let disc_out = self.discs_guard();
             self.refresh_views();
             self.nav_focus_step();
+            self.nav_test_step();
             self.nifti_restore_new();
-            if self.lib.scanning == 0 {
+            if self.lib.scanning == 0 && !disc_out {
                 self.message = format!(
                     "읽기 완료: 영상 파일 {}개{}",
                     self.lib.ok_files,
@@ -4804,6 +4900,28 @@ impl eframe::App for ViewerApp {
             self.select_tab(RibbonTab::Hematoma);
             self.show_hema_table = std::env::var("DV_TEST_HEMA_TABLE").is_ok();
         }
+        // (checks) DV_TEST_COBB="x1,y1,x2,y2;x3,y3,x4,y4|...": Cobb measurements on pane 1, as
+        // fractions of the image, once everything is read
+        {
+            static COBB_DONE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+            if let Ok(spec) = std::env::var("DV_TEST_COBB") {
+                let g = self.views[0].geoms.get(self.views[0].index).copied().flatten();
+                if self.lib.scanning == 0 && !COBB_DONE.load(std::sync::atomic::Ordering::Relaxed) {
+                    if let (Some(k), Some(g)) = (self.views[0].current().cloned(), g) {
+                        COBB_DONE.store(true, std::sync::atomic::Ordering::Relaxed);
+                        let (w, h) = (g.cols as f32, g.rows as f32);
+                        for one in spec.split('|') {
+                            let v: Vec<f32> = one.split([',', ';']).filter_map(|x| x.trim().parse().ok()).collect();
+                            if v.len() == 8 {
+                                let p = |i: usize| Pos2::new(v[i] * w, v[i + 1] * h);
+                                self.annots.add(k.clone(), Shape::Cobb(p(0), p(2), p(4), p(6)));
+                            }
+                        }
+                        self.annots.selected = None;
+                    }
+                }
+            }
+        }
         self.keyboard(ctx);
 
         egui::TopBottomPanel::top("ribbon").frame(egui::Frame::none().fill(ribbon::TAB_BG).inner_margin(egui::Margin { left: 0.0, right: 0.0, top: 4.0, bottom: 0.0 })).show(ctx, |ui| {
@@ -4815,7 +4933,9 @@ impl eframe::App for ViewerApp {
             ui.horizontal(|ui| {
                 if self.lib.scanning > 0 {
                     ui.spinner();
-                    ui.label(format!("읽는 중 {} / {}", self.lib.scan_done, self.lib.scan_total));
+                    let many = self.lib.sources.iter().filter(|s| s.running()).count();
+                    let at_once = if many > 1 { format!(" · {many}곳 동시에") } else { String::new() };
+                    ui.label(format!("읽는 중 {} / {}{at_once}", self.lib.scan_done, self.lib.scan_total));
                     if self.lib.scan_total > 0 {
                         ui.add(egui::ProgressBar::new(self.lib.scan_done as f32 / self.lib.scan_total as f32).desired_width(160.0));
                     }
@@ -4823,7 +4943,10 @@ impl eframe::App for ViewerApp {
                     ui.label(&self.message);
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.label(RichText::new(format!("메모리 {} MB", self.dec.memory_used() / (1024 * 1024))).weak());
+                    ui.label(RichText::new(format!("메모리 {} MB", self.dec.memory_used() / (1024 * 1024))).weak()).on_hover_text(format!(
+                        "풀어 둔 영상이 쓰는 메모리입니다. 이 PC에서는 최대 {} MB까지 쓰고, 오래 안 본 영상부터 비웁니다 (Windows 메모리가 모자라면 더 줄입니다).\n목록(색인)은 영상 한 장에 수백 바이트만 씁니다.",
+                        self.dec.budget() / (1024 * 1024)
+                    ));
                     if self.analysis() {
                         ui.label(RichText::new("분석 모듈 켜짐 (연구용)").small().color(Color32::from_rgb(255, 170, 90)))
                             .on_hover_text("리본의 [보기] 탭에서 끌 수 있습니다");
@@ -4934,7 +5057,9 @@ impl eframe::App for ViewerApp {
         }
 
         if side {
-            egui::SidePanel::left("series").resizable(true).default_width(260.0).show(ctx, |ui| {
+            // never more than 60 % of the window, so the images (or the time line) keep their room
+            let max_w = (ctx.screen_rect().width() * 0.6).max(300.0);
+            egui::SidePanel::left("series").resizable(true).default_width(260.0).max_width(max_w).show(ctx, |ui| {
                 self.series_panel(ui);
             });
         }
@@ -4945,6 +5070,16 @@ impl eframe::App for ViewerApp {
         self.text_prompt_window(ctx);
         self.tissue_force_window(ctx);
         self.help_window(ctx);
+        if std::mem::take(&mut self.nav.test_discs) {
+            self.discs_open(ctx);
+        }
+        self.discs_window(ctx);
+        self.search_auto_open(ctx);
+        // the image cache gives memory back while Windows is short of it (slow PCs)
+        if self.mem_checked.elapsed() > std::time::Duration::from_secs(2) {
+            self.mem_checked = std::time::Instant::now();
+            self.dec.adapt();
+        }
         self.reg_window(ctx);
         if self.analysis() {
             self.vol3d_window(ctx);
@@ -4954,13 +5089,25 @@ impl eframe::App for ViewerApp {
             self.hema_table_window(ctx);
         }
 
+        if self.lib.patients.is_empty() {
+            self.nav.timeline = false;
+        }
         egui::CentralPanel::default().frame(egui::Frame::none().fill(Color32::BLACK)).show(ctx, |ui| {
+            if self.nav.timeline {
+                self.timeline_view(ui);
+                return;
+            }
             if self.ribbon_tab == RibbonTab::CtaV2 && self.analysis() { self.fusion_view(ui); return; }
             if self.volren.open && self.analysis() {
                 self.volren_ui(ui);
                 return;
             }
-            let full = ui.max_rect();
+            let mut full = ui.max_rect();
+            if !self.nav.query.is_empty() && !self.lib.patients.is_empty() {
+                let bar = Rect::from_min_size(full.min, Vec2::new(full.width(), 30.0));
+                self.search_result_bar(ui, bar);
+                full.min.y = bar.bottom() + 2.0;
+            }
             let gap = 2.0;
             let cw = (full.width() - gap * (self.cols as f32 - 1.0)) / self.cols as f32;
             let rh = (full.height() - gap * (self.rows as f32 - 1.0)) / self.rows as f32;

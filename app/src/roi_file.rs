@@ -27,6 +27,8 @@ pub(crate) enum SShape {
     Poly(Vec<[f32; 2]>),
     /// `runs`: lengths of alternating runs of unset / set pixels, row by row, starting with unset
     Mask { x0: i32, y0: i32, w: u32, h: u32, off: [f32; 2], runs: Vec<u32> },
+    /// Cobb angle: two lines (appended last, so older files read as before)
+    Cobb([f32; 8]),
 }
 
 #[derive(Serialize, Deserialize, Clone)]
@@ -79,6 +81,7 @@ pub(crate) fn to_s(shape: &Shape) -> SShape {
         Shape::Rect(a, b) => SShape::Rect(p4(*a, *b)),
         Shape::Ellipse(a, b) => SShape::Ellipse(p4(*a, *b)),
         Shape::Arrow(a, b) => SShape::Arrow(p4(*a, *b)),
+        Shape::Cobb(a, b, c, d) => SShape::Cobb([a.x, a.y, b.x, b.y, c.x, c.y, d.x, d.y]),
         Shape::Text(a, t) => SShape::Text(p2(*a), t.clone()),
         Shape::Point(a) => SShape::Point(p2(*a)),
         Shape::Poly(v) => SShape::Poly(v.iter().map(|p| p2(*p)).collect()),
@@ -107,6 +110,7 @@ pub(crate) fn from_s(s: SShape) -> Option<Shape> {
         SShape::Rect(v) => Shape::Rect(pt(&v, 0), pt(&v, 2)),
         SShape::Ellipse(v) => Shape::Ellipse(pt(&v, 0), pt(&v, 2)),
         SShape::Arrow(v) => Shape::Arrow(pt(&v, 0), pt(&v, 2)),
+        SShape::Cobb(v) => Shape::Cobb(pt(&v, 0), pt(&v, 2), pt(&v, 4), pt(&v, 6)),
         SShape::Text(a, t) => Shape::Text(Pos2::new(a[0], a[1]), t),
         SShape::Point(a) => Shape::Point(Pos2::new(a[0], a[1])),
         SShape::Poly(v) => Shape::Poly(v.iter().map(|a| Pos2::new(a[0], a[1])).collect()),

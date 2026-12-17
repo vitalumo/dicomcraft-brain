@@ -47,6 +47,8 @@ pub struct Header {
     pub geoms: Vec<Geom>,
     pub frame_of_ref: String,
     pub image_type: String,
+    /// Body Part Examined (0018,0015): CHEST, HEAD, LSPINE ...
+    pub body_part: String,
     /// Real World Value Mapping unit "code|meaning" (0040,9096 > 0040,08EA), if any
     pub rwv_unit: String,
     pub manufacturer: String,
@@ -283,7 +285,7 @@ fn raw_native_pixel_tail(bytes: &[u8]) -> Option<Vec<u8>> {
 // Attribute helpers (never fail; return None when missing or malformed)
 // ---------------------------------------------------------------------------------------------
 
-fn get_str(obj: &InMemDicomObject, tag: Tag) -> Option<String> {
+pub(crate) fn get_str(obj: &InMemDicomObject, tag: Tag) -> Option<String> {
     let e = obj.element_opt(tag).ok().flatten()?;
     let s = e.to_str().ok()?;
     let s = s.trim_matches(|c: char| c == '\0' || c.is_whitespace()).to_string();
@@ -312,7 +314,7 @@ fn get_f64s(obj: &InMemDicomObject, tag: Tag) -> Vec<f64> {
         .unwrap_or_default()
 }
 
-fn get_f64(obj: &InMemDicomObject, tag: Tag) -> Option<f64> {
+pub(crate) fn get_f64(obj: &InMemDicomObject, tag: Tag) -> Option<f64> {
     get_f64s(obj, tag).into_iter().next()
 }
 
@@ -332,7 +334,7 @@ fn b_value(o: &InMemDicomObject) -> Option<f64> {
     get_f64(o, Tag(0x0019, 0x100C)).and_then(ok).or_else(|| get_f64(o, Tag(0x2001, 0x1003)).and_then(ok))
 }
 
-fn get_int(obj: &InMemDicomObject, tag: Tag) -> Option<i64> {
+pub(crate) fn get_int(obj: &InMemDicomObject, tag: Tag) -> Option<i64> {
     let e = obj.element_opt(tag).ok().flatten()?;
     if let Ok(v) = e.to_int::<i64>() {
         return Some(v);
@@ -368,10 +370,25 @@ pub fn read_header(path: &Path) -> LoadResult<Header> {
     if is_dir {
         return Err("DICOMDIR(목록) 파일입니다. 영상은 같은 폴더의 다른 파일에 있습니다.".into());
     }
-    let has_pixels = rows > 0 && cols > 0;
     let mut notes = notes;
+    // an ECG waveform has no pixels: it is drawn on ECG paper when shown (ecg.rs)
+    let ecg = crate::ecg::is_waveform(o, rows).then(|| crate::ecg::read(o));
+    let (rows, cols) = match &ecg {
+        Some(Ok(e)) => {
+            let (w, h) = crate::ecg::size(e);
+            (h, w)
+        }
+        Some(Err(e)) => {
+            notes.push(format!("심전도 파형을 읽지 못했습니다: {e}"));
+            (rows, cols)
+        }
+        None => (rows, cols),
+    };
+    let has_pixels = rows > 0 && cols > 0;
     if !has_pixels {
-        let kind = if sop_class.starts_with("1.2.840.10008.5.1.4.1.1.88") {
+        let kind = if ecg.is_some() {
+            "심전도 파형"
+        } else if sop_class.starts_with("1.2.840.10008.5.1.4.1.1.88") {
             "판독 보고서(SR)"
         } else if sop_class.starts_with("1.2.840.10008.5.1.4.1.1.11") {
             "표시 상태(Presentation State)"
@@ -394,7 +411,12 @@ pub fn read_header(path: &Path) -> LoadResult<Header> {
         modality: get_str(o, tags::MODALITY).unwrap_or_default(),
         series_uid: get_str(o, tags::SERIES_INSTANCE_UID).unwrap_or_default(),
         series_number: get_int(o, tags::SERIES_NUMBER),
-        series_desc: get_str(o, tags::SERIES_DESCRIPTION).unwrap_or_default(),
+        series_desc: get_str(o, tags::SERIES_DESCRIPTION)
+            .or_else(|| match &ecg {
+                Some(Ok(e)) => Some(e.describe()),
+                _ => None,
+            })
+            .unwrap_or_default(),
         instance_number: get_int(o, tags::INSTANCE_NUMBER),
         slice_location: get_f64(o, tags::SLICE_LOCATION)
             .or_else(|| get_f64s(o, tags::IMAGE_POSITION_PATIENT).get(2).copied()),
@@ -406,6 +428,7 @@ pub fn read_header(path: &Path) -> LoadResult<Header> {
         geoms: if has_pixels { read_geoms(o, rows, cols) } else { vec![] },
         frame_of_ref: get_str(o, tags::FRAME_OF_REFERENCE_UID).unwrap_or_default(),
         image_type: get_str(o, tags::IMAGE_TYPE).unwrap_or_default(),
+        body_part: get_str(o, tags::BODY_PART_EXAMINED).unwrap_or_default(),
         rwv_unit: rwv_unit(o),
         manufacturer: get_str(o, tags::MANUFACTURER).unwrap_or_default(),
         field_strength: get_f64(o, tags::MAGNETIC_FIELD_STRENGTH),
@@ -518,7 +541,7 @@ fn rwv_unit(o: &InMemDicomObject) -> String {
         .unwrap_or_default()
 }
 
-fn first_item(o: &InMemDicomObject, seq: Tag) -> Option<&InMemDicomObject> {
+pub(crate) fn first_item(o: &InMemDicomObject, seq: Tag) -> Option<&InMemDicomObject> {
     o.element_opt(seq).ok().flatten()?.value().items()?.first()
 }
 
@@ -736,6 +759,32 @@ fn decode_file_inner(path: &Path) -> LoadResult<Image> {
 
     let mut tags_out = Vec::new();
     tag_rows(o, 0, &mut tags_out);
+
+    if crate::ecg::is_waveform(o, get_int(o, tags::ROWS).unwrap_or(0).max(0) as u32) {
+        let e = crate::ecg::read(o)?;
+        let (w, h, rgb) = crate::ecg::render(&e);
+        // (the paper itself says 25 mm/s, 10 mm/mV, Hz and seconds: a note only when cut short)
+        if e.seconds() > 10.5 {
+            notes.push(format!("{} 기록 {:.0}초 중 처음 10초만 그렸습니다 ({:.0} Hz).", e.describe(), e.seconds(), e.fs));
+        }
+        let bytes = rgb.len();
+        return Ok(Image {
+            frames: vec![Frame { width: w, height: h, pixels: Pixels::Rgb(rgb), min: 0.0, max: 255.0, partial: false }],
+            monochrome1: false,
+            is_color: true,
+            window: None,
+            window_explanations: vec![],
+            pixel_spacing: None,
+            slice_thickness: None,
+            slice_location: None,
+            photometric: "RGB".into(),
+            bits_stored: 8,
+            transfer_syntax: ts_uid,
+            notes,
+            tags: tags_out,
+            approx_bytes: bytes,
+        });
+    }
 
     let pixel_elem = o
         .element_opt(tags::PIXEL_DATA)
@@ -1400,12 +1449,21 @@ pub fn looks_like_dicom(path: &Path) -> bool {
 }
 
 pub fn collect_files(root: &Path, out: &mut Vec<PathBuf>, skipped: &mut usize, limit: usize) {
+    collect_files_with(root, out, skipped, limit, &mut |_| true);
+}
+
+/// `collect_files`, telling `on_dir` how many files were found after every folder; it returns
+/// false to stop.
+pub fn collect_files_with(root: &Path, out: &mut Vec<PathBuf>, skipped: &mut usize, limit: usize, on_dir: &mut dyn FnMut(usize) -> bool) {
     if root.is_file() {
         out.push(root.to_path_buf());
         return;
     }
     let mut stack = vec![root.to_path_buf()];
     while let Some(dir) = stack.pop() {
+        if !on_dir(out.len()) {
+            return;
+        }
         let Ok(rd) = std::fs::read_dir(&dir) else { continue };
         let mut entries: Vec<PathBuf> = rd.filter_map(|e| e.ok().map(|e| e.path())).collect();
         entries.sort();

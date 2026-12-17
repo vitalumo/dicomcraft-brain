@@ -162,6 +162,19 @@ fn small(ui: &mut Ui, icon: &str, label: &str, on: bool, tip: &str) -> egui::Res
     if tip.is_empty() { resp } else { resp.on_hover_text(tip) }
 }
 
+/// Icon of the Cobb button: two endplate lines closing in, the measured angle as a dashed arc.
+fn cobb_icon(ui: &Ui, rect: Rect, on: bool) {
+    let p = ui.painter();
+    let col = if on { Color32::WHITE } else { ui.visuals().text_color() };
+    let c = rect.center_top() + Vec2::new(0.0, 19.0);
+    let s = Stroke::new(1.6_f32, col);
+    p.line_segment([c + Vec2::new(-12.0, -8.0), c + Vec2::new(6.0, -3.0)], s);
+    p.line_segment([c + Vec2::new(-12.0, 8.0), c + Vec2::new(6.0, 3.0)], s);
+    let x = c + Vec2::new(17.0, 0.0);
+    let arc: Vec<Pos2> = (0..=8).map(|i| x + Vec2::angled(std::f32::consts::PI + (i as f32 / 8.0 - 0.5) * 0.55) * 9.0).collect();
+    p.extend(egui::Shape::dashed_line(&arc, Stroke::new(1.2_f32, col.gamma_multiply(0.7)), 2.5, 2.0));
+}
+
 /// A button that opens a drop-down below it.
 fn dropdown<R>(ui: &mut Ui, id: &str, resp: egui::Response, add: impl FnOnce(&mut Ui) -> R) -> Option<R> {
     let pid = ui.make_persistent_id(("ribbon-pop", id));
@@ -411,6 +424,10 @@ impl ViewerApp {
             ui.close_menu();
             self.cmd_open_folder(ctx);
         }
+        if ui.button("💿 CD·DVD·USB 여러 장 읽기...").clicked() {
+            ui.close_menu();
+            self.discs_open(ctx);
+        }
         if let Some(dir) = pacsplus_image_dir() {
             if ui.button("🏥 PACSPLUS 영상 폴더").clicked() {
                 ui.close_menu();
@@ -474,6 +491,17 @@ impl ViewerApp {
             if big(ui, "📁", "폴더", false, "폴더 안의 모든 DICOM (하위 폴더 포함)").clicked() {
                 self.cmd_open_folder(ctx);
             }
+            if big(
+                ui,
+                "💿",
+                "CD·DVD",
+                self.discs.open,
+                "CD·DVD·USB 여러 장(과 폴더)을 동시에 읽습니다.\n디스크마다 따로 진행을 보여주고, PC에 복사해 두어 디스크를 빼거나 바꿔 넣어도 계속 볼 수 있습니다.",
+            )
+            .clicked()
+            {
+                self.discs_open(ctx);
+            }
             if let Some(dir) = pacsplus_image_dir() {
                 if big(ui, "🏥", "PACSPLUS", false, &format!("원본 프로그램이 받아 둔 영상 폴더:\n{}", dir.display())).clicked() {
                     self.open_paths(vec![dir], ctx);
@@ -503,6 +531,34 @@ impl ViewerApp {
                     self.cmd_close_all();
                 }
             });
+        });
+        group(ui, "목록", |ui| {
+            let on = self.nav.timeline;
+            if big_ex(
+                ui,
+                "📅",
+                "타임라인",
+                on,
+                !self.lib.patients.is_empty(),
+                "열린 모든 검사를 날짜순 타임라인으로 크게 봅니다.\n병원마다 다른 색 줄에, 같은 날짜는 같은 열에 놓입니다.\n검사나 시리즈 사진을 누르면 그 영상으로 돌아갑니다. (Ctrl+T, 닫기: Esc)",
+            )
+            .clicked()
+            {
+                self.nav_set_timeline(!on);
+            }
+            let searching = !self.nav.query.is_empty();
+            if big_ex(
+                ui,
+                "🔍",
+                "검사 찾기",
+                searching,
+                !self.lib.patients.is_empty(),
+                "열린 모든 검사에서 MRI, CT, X-ray, 초음파, EKG, 흉부(chest), 뇌, 척추 … 를 찾아 그 검사만 봅니다.\n병원 이름, 날짜(2023), 검사 설명, 디스크 이름으로도 찾습니다. (Ctrl+F, 결과 넘기기 F3 / Shift+F3)",
+            )
+            .clicked()
+            {
+                self.nav.focus_search = true;
+            }
         });
         group(ui, "저장", |ui| {
             let has = !self.views[self.active].stack.is_empty();
@@ -625,11 +681,17 @@ impl ViewerApp {
             for (t, icon, label) in [
                 (AnnTool::Line, "📏", "길이"),
                 (AnnTool::Angle, "∠", "각도"),
+                (AnnTool::Cobb, "", "Cobb 각"),
                 (AnnTool::Rect, "□", "사각형"),
                 (AnnTool::Ellipse, "○", "타원"),
                 (AnnTool::Freehand, "✏", "자유 ROI"),
             ] {
-                if big(ui, icon, label, self.tool == Tool::Annot(t) && self.draw_role == Role::General, t.tip()).clicked() {
+                let on = self.tool == Tool::Annot(t) && self.draw_role == Role::General;
+                let r = big(ui, icon, label, on, t.tip());
+                if t == AnnTool::Cobb {
+                    cobb_icon(ui, r.rect, on);
+                }
+                if r.clicked() {
                     self.draw_role = Role::General;
                     self.set_tool(Tool::Annot(t));
                 }

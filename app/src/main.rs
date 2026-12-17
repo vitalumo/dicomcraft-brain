@@ -6,6 +6,9 @@ mod brain;
 mod cog;
 mod app;
 mod dicom_load;
+mod drives;
+mod ecg;
+mod study_search;
 mod hematoma;
 mod infarct;
 mod tissue;
@@ -177,7 +180,13 @@ fn main() {
             viewport = viewport.with_window_level(egui::WindowLevel::AlwaysOnBottom);
         }
     }
-    let options = eframe::NativeOptions { viewport, ..Default::default() };
+    // screenshot checks: the mouse of whoever is at the computer must not act on the hidden
+    // window, and its panel sizes and other window state must not overwrite the real settings
+    let persistence_path = screenshot.as_ref().map(|_| std::env::temp_dir().join("dicom-viewer-checks"));
+    if screenshot.is_some() {
+        viewport = viewport.with_mouse_passthrough(true);
+    }
+    let options = eframe::NativeOptions { viewport, persistence_path, persist_window: screenshot.is_none(), ..Default::default() };
     let result = eframe::run_native(
         "DICOM 뷰어",
         options,
