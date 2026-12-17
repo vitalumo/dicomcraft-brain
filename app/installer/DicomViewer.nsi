@@ -35,6 +35,9 @@ BrandingText "${APPNAME} ${VERSION}"
 
 VIProductVersion "${VERSION}.0"
 VIAddVersionKey /LANG=1042 "ProductName" "DICOM Viewer"
+VIAddVersionKey /LANG=1042 "CompanyName" "Seon-Jin Yoon"
+VIAddVersionKey /LANG=1042 "LegalCopyright" "Copyright (C) 2026 Seon-Jin Yoon. All rights reserved."
+VIAddVersionKey /LANG=1042 "LegalTrademarks" "Proprietary. No reverse engineering or modification."
 VIAddVersionKey /LANG=1042 "FileDescription" "DICOM Viewer Setup"
 VIAddVersionKey /LANG=1042 "FileVersion" "${VERSION}"
 VIAddVersionKey /LANG=1042 "ProductVersion" "${VERSION}"
@@ -48,6 +51,12 @@ VIAddVersionKey /LANG=1042 "Comments" "Not a certified medical device. Analysis 
 !define MUI_WELCOMEPAGE_TITLE "${APPNAME} ${VERSION} 설치"
 !define MUI_WELCOMEPAGE_TEXT "DICOM 영상(CT·MRI 등)을 열어 보고 측정하는 뷰어를 설치합니다.$\r$\n$\r$\n이 프로그램은 의료기기 허가·인증을 받은 제품이 아니며, 분석 모듈은 연구용입니다.$\r$\n$\r$\n[다음]을 눌러 계속하세요."
 !insertmacro MUI_PAGE_WELCOME
+!define MUI_PAGE_HEADER_TEXT "사용 허가 계약서"
+!define MUI_PAGE_HEADER_SUBTEXT "저작자: 윤선진 (Seon-Jin Yoon)"
+!define MUI_LICENSEPAGE_TEXT_TOP "이 프로그램은 독점 프리웨어입니다. 아래 사용 허가 계약서에 동의해야 설치할 수 있습니다."
+!define MUI_LICENSEPAGE_CHECKBOX
+!define MUI_LICENSEPAGE_CHECKBOX_TEXT "사용 허가 계약서에 동의합니다"
+!insertmacro MUI_PAGE_LICENSE "${STAGE}\LICENSE.txt"
 !define MUI_LICENSEPAGE_TEXT_TOP "설치 전에 아래 안내를 읽어 주세요."
 !insertmacro MUI_PAGE_LICENSE "${STAGE}\notice-ko.txt"
 !insertmacro MUI_PAGE_COMPONENTS
@@ -85,6 +94,7 @@ Section "${APPNAME} (분석 모듈 포함)" SecMain
   File "${STAGE}\app.ico"
   File "${STAGE}\README-ko.txt"
   File "${STAGE}\notice-ko.txt"
+  File "${STAGE}\LICENSE.txt"
   File "${STAGE}\THIRD-PARTY.txt"
 
   CreateDirectory "$SMPROGRAMS\${APPNAME}"
@@ -129,6 +139,12 @@ Section ".dcm 파일 '연결 프로그램'에 추가" SecAssoc
   WriteRegStr HKLM "Software\Classes\.dcm\OpenWithProgids" "${APPKEY}.dcm" ""
   WriteRegStr HKLM "Software\Classes\Applications\${EXE}\shell\open\command" "" '"$INSTDIR\${EXE}" --folder-of "%1"'
   WriteRegStr HKLM "Software\Classes\Applications\${EXE}\SupportedTypes" ".dcm" ""
+  ; .newdicom is this program's own save format: open it directly on double-click
+  WriteRegStr HKLM "Software\Classes\${APPKEY}.newdicom" "" "DICOM 뷰어 저장본"
+  WriteRegStr HKLM "Software\Classes\${APPKEY}.newdicom\DefaultIcon" "" "$INSTDIR\app.ico"
+  WriteRegStr HKLM "Software\Classes\${APPKEY}.newdicom\shell\open\command" "" '"$INSTDIR\${EXE}" "%1"'
+  WriteRegStr HKLM "Software\Classes\.newdicom" "" "${APPKEY}.newdicom"
+  WriteRegStr HKLM "Software\Classes\Applications\${EXE}\SupportedTypes" ".newdicom" ""
   System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'
 SectionEnd
 
@@ -170,6 +186,7 @@ Section "Uninstall"
   Delete "$INSTDIR\app.ico"
   Delete "$INSTDIR\README-ko.txt"
   Delete "$INSTDIR\notice-ko.txt"
+  Delete "$INSTDIR\LICENSE.txt"
   Delete "$INSTDIR\THIRD-PARTY.txt"
   Delete "$INSTDIR\uninstall.exe"
   RMDir "$INSTDIR"
@@ -183,6 +200,8 @@ Section "Uninstall"
 
   DeleteRegValue HKLM "Software\Classes\.dcm\OpenWithProgids" "${APPKEY}.dcm"
   DeleteRegKey HKLM "Software\Classes\${APPKEY}.dcm"
+  DeleteRegKey HKLM "Software\Classes\${APPKEY}.newdicom"
+  DeleteRegValue HKLM "Software\Classes\.newdicom" ""
   DeleteRegKey HKLM "Software\Classes\Applications\${EXE}"
   DeleteRegKey HKLM "Software\Classes\Directory\shell\${APPKEY}"
   DeleteRegKey HKLM "Software\Classes\Directory\Background\shell\${APPKEY}"

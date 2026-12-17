@@ -33,6 +33,7 @@ mod legend;
 mod multi;
 mod nav;
 mod nifti_io;
+mod newdoc;
 mod ribbon;
 mod timeline;
 mod search;
@@ -321,6 +322,7 @@ pub struct ViewerApp {
     /// show only plain measurements of the scanner's own values (no newly calculated indices)
     basic_only: bool,
     show_reg: bool,
+    show_license: bool,
     export_req: Option<(Rect, PathBuf)>,
     show_quant: bool,
     /// the analysis module is switched on (research use; see ANALYSIS_BUILD)
@@ -443,6 +445,7 @@ pub struct ViewerApp {
     pub inbox: Option<crate::single::Inbox>,
     /// file clicked in Explorer: its series is shown at that image once read
     pub focus_file: Option<PathBuf>,
+    newdoc_pending: Option<newdoc::NewdocPending>,
     nav: nav::NavState,
     /// [💿 CD·DVD 여러 장] window
     discs: discs::DiscUi,
@@ -534,6 +537,7 @@ impl ViewerApp {
             show_help: false,
             basic_only: false,
             show_reg: false,
+            show_license: false,
             export_req: None,
             show_quant: false,
             analysis_on: ANALYSIS_BUILD,
@@ -620,6 +624,7 @@ impl ViewerApp {
             test_loc3d: false,
             inbox: None,
             focus_file: None,
+            newdoc_pending: None,
             nav: nav::NavState::from_env(),
             discs: Default::default(),
             mem_checked: std::time::Instant::now(),
@@ -706,10 +711,14 @@ impl ViewerApp {
     }
 
     fn open_paths(&mut self, paths: Vec<PathBuf>, ctx: &egui::Context) {
-        // .BoneQuality files (CT Bone) open their own images
+        // .BoneQuality files (CT Bone) and .newdicom files open their own images
         let (bq, paths): (Vec<PathBuf>, Vec<PathBuf>) = paths.into_iter().partition(|p| Self::is_bq_path(p));
         for p in bq {
             self.bq_open(&p, ctx);
+        }
+        let (docs, paths): (Vec<PathBuf>, Vec<PathBuf>) = paths.into_iter().partition(|p| Self::is_newdoc_path(p));
+        for p in docs {
+            self.newdoc_open(&p, ctx);
         }
         if paths.is_empty() {
             return;
@@ -1564,8 +1573,10 @@ impl ViewerApp {
         } else if middle || (primary && self.tool == Tool::Pan) {
             self.views[vi].pan += delta;
         } else if primary && self.tool == Tool::Zoom {
-            let z = (self.views[vi].zoom * (1.0 - delta.y * 0.01)).clamp(0.05, 40.0);
-            self.views[vi].zoom = z;
+            // like a PACS: into the place where the drag started, not the middle of the pane
+            let z = self.views[vi].zoom * (1.0 - delta.y * 0.01);
+            let at = ui.input(|i| i.pointer.press_origin()).filter(|p| rect.contains(*p)).unwrap_or(rect.center());
+            self.zoom_about(vi, rect, at, z);
         } else if primary && self.tool == Tool::Scroll {
             self.views[vi].scroll_accum += delta.y;
             while self.views[vi].scroll_accum.abs() >= 8.0 {
@@ -1657,6 +1668,8 @@ impl ViewerApp {
                             self.views[vi].draft = Some(d);
                             self.message = "Cobb 각: 둘째 종판 선을 끌어서 그리세요 (Esc 취소)".into();
                         } else {
+                            // Shift: the second arm straight across / down from the vertex
+                            let p = if ui.input(|i| i.modifiers.shift) { annot::snap_line(d.pts[1], p) } else { p };
                             self.annots.add(akey.clone(), Shape::Angle(d.pts[0], d.pts[1], p));
                         }
                     }
@@ -1699,6 +1712,8 @@ impl ViewerApp {
                 }
             }
         }
+        // Shift while drawing: lines straight across / down, boxes square, ellipses round
+        let shift = ui.input(|i| i.modifiers.shift);
         if !div_drag && resp.dragged_by(PointerButton::Primary) {
             if let Some(p) = ptr_img {
                 if self.views[vi].moving {
@@ -1712,9 +1727,13 @@ impl ViewerApp {
                             d.pts.push(p);
                         }
                     } else if !d.waiting && d.pts.len() == 2 {
-                        d.pts[1] = p;
+                        d.pts[1] = match d.tool {
+                            AnnTool::Rect | AnnTool::Ellipse if shift => annot::snap_square(d.pts[0], p),
+                            AnnTool::Line | AnnTool::Angle | AnnTool::Cobb | AnnTool::Arrow if shift => annot::snap_line(d.pts[0], p),
+                            _ => p,
+                        };
                     } else if d.tool == AnnTool::Cobb && d.pts.len() == 4 {
-                        d.pts[3] = p;
+                        d.pts[3] = if shift { annot::snap_line(d.pts[2], p) } else { p };
                     }
                 }
             }
@@ -1774,7 +1793,10 @@ impl ViewerApp {
         if resp.hovered() {
             let zd = ui.input(|i| i.zoom_delta());
             if zd != 1.0 {
-                self.views[vi].zoom = (self.views[vi].zoom * zd).clamp(0.05, 40.0);
+                // into the place under the mouse
+                let at = resp.hover_pos().unwrap_or(rect.center());
+                let z = self.views[vi].zoom * zd;
+                self.zoom_about(vi, rect, at, z);
             }
         }
         if resp.double_clicked() && matches!(self.tool, Tool::WindowLevel | Tool::Pan | Tool::Zoom | Tool::Scroll | Tool::Select) {
@@ -1921,7 +1943,9 @@ impl ViewerApp {
             if let Some(d) = &self.views[vi].draft {
                 let (a, b) = (d.pts[0], d.pts[1]);
                 let preview = match d.tool {
-                    AnnTool::Angle if d.waiting => ptr_img.map(|c| Shape::Angle(a, b, c)).unwrap_or(Shape::Line(a, b)),
+                    AnnTool::Angle if d.waiting => ptr_img
+                        .map(|c| Shape::Angle(a, b, if ui.input(|i| i.modifiers.shift) { annot::snap_line(b, c) } else { c }))
+                        .unwrap_or(Shape::Line(a, b)),
                     AnnTool::Cobb if d.pts.len() == 4 => Shape::Cobb(a, b, d.pts[2], d.pts[3]),
                     AnnTool::Angle | AnnTool::Line | AnnTool::Cobb => Shape::Line(a, b),
                     AnnTool::Rect => Shape::Rect(a, b),
@@ -2141,6 +2165,7 @@ impl ViewerApp {
                     ("S", "선택 도구 (측정/주석 고르기·옮기기)"),
                     ("L  G  B  E  D  T  X", "길이 · 각도 · 사각형 · 타원 · 자유 ROI · 글자 · 부분 지우기"),
                     ("C", "Cobb 각 (종판 선 두 개를 차례로 끌기, 점선 호 = 잰 각)"),
+                    ("Shift + 그리기", "길이·각도·Cobb·화살표는 수평/수직(가까운 쪽), 사각형은 정사각형, 타원은 원"),
                     ("Q", "정량 분석 패널 열기/닫기"),
                     ("Delete", "선택한 측정/주석 지우기"),
                     ("Ctrl + Z", "측정/주석 되돌리기"),
@@ -2163,6 +2188,26 @@ impl ViewerApp {
             open = false;
         }
         self.show_help = open;
+    }
+
+    /// Author, copyright and the full licence (embedded from LICENSE.txt).
+    fn license_window(&mut self, ctx: &egui::Context) {
+        let mut open = self.show_license;
+        egui::Window::new("ⓒ 저작권 · 라이선스").open(&mut open).default_width(600.0).show(ctx, |ui| {
+            ui.label(RichText::new(format!("DICOM 뷰어 {}", env!("CARGO_PKG_VERSION"))).strong().size(16.0));
+            ui.label(RichText::new(format!("저작자(Author): {}", crate::license::AUTHOR)).strong());
+            ui.label(crate::license::COPYRIGHT);
+            ui.add_space(4.0);
+            ui.label(RichText::new("독점 프리웨어입니다. 무료로 쓸 수 있으나 소스 코드는 비공개이며, 수정·역공학·디컴파일·디스어셈블은 금지됩니다.").color(Color32::from_rgb(240, 200, 120)));
+            ui.add_space(6.0);
+            egui::ScrollArea::vertical().max_height(420.0).show(ui, |ui| {
+                ui.label(RichText::new(crate::license::FULL).monospace().small());
+            });
+        });
+        if ctx.input(|i| i.key_pressed(Key::Escape)) {
+            open = false;
+        }
+        self.show_license = open;
     }
 
     // ---------------------------------------------------------------------------------------
@@ -3852,6 +3897,21 @@ impl ViewerApp {
         disp
     }
 
+    /// Zoom pane `vi` (drawn in `rect`) to `z`, keeping the image point under `at` (screen) where
+    /// it is: the image grows or shrinks around the mouse, as in a PACS.
+    fn zoom_about(&mut self, vi: usize, rect: Rect, at: Pos2, z: f32) {
+        let v = &mut self.views[vi];
+        let z = z.clamp(0.05, 40.0);
+        if !(v.zoom > 0.0) || z == v.zoom {
+            v.zoom = z;
+            return;
+        }
+        let c0 = rect.center() + v.pan;
+        let c1 = at + (c0 - at) * (z / v.zoom);
+        v.pan = c1 - rect.center();
+        v.zoom = z;
+    }
+
     fn display_rect(&self, vi: usize, rect: Rect, w: u32, h: u32) -> Rect {
         let v = &self.views[vi];
         let (dw, dh) = if v.rotate % 2 == 1 { (h as f32, w as f32) } else { (w as f32, h as f32) };
@@ -4584,6 +4644,7 @@ impl eframe::App for ViewerApp {
         }
         self.nav_take_inbox(ctx);
         self.bq_step();
+        self.newdoc_step();
 
         if self.lib.poll() {
             // (a disc taken out: its decoded images go before the panes are filled again)
@@ -4922,6 +4983,16 @@ impl eframe::App for ViewerApp {
                 }
             }
         }
+        // (checks) DV_TEST_NEWDOC_OUT=path: save pane 1 as .newdicom once everything is read
+        {
+            static DONE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+            if let Ok(out) = std::env::var("DV_TEST_NEWDOC_OUT") {
+                if self.lib.scanning == 0 && self.pick.is_empty() && !self.lib.has_demo() && self.views[0].series_uid.is_some() && !DONE.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                    let r = self.newdoc_save(0, std::path::Path::new(&out));
+                    eprintln!("DV_TEST_NEWDOC_OUT: {:?}", r);
+                }
+            }
+        }
         self.keyboard(ctx);
 
         egui::TopBottomPanel::top("ribbon").frame(egui::Frame::none().fill(ribbon::TAB_BG).inner_margin(egui::Margin { left: 0.0, right: 0.0, top: 4.0, bottom: 0.0 })).show(ctx, |ui| {
@@ -5069,7 +5140,11 @@ impl eframe::App for ViewerApp {
         }
         self.text_prompt_window(ctx);
         self.tissue_force_window(ctx);
+        if std::env::var_os("DV_TEST_LICENSE").is_some() {
+            self.show_license = true;
+        }
         self.help_window(ctx);
+        self.license_window(ctx);
         if std::mem::take(&mut self.nav.test_discs) {
             self.discs_open(ctx);
         }

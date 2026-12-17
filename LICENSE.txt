@@ -1,0 +1,115 @@
+DICOM 뷰어 (DICOM Viewer) — 사용 허가 계약서 / END-USER LICENSE AGREEMENT
+
+저작자(Author) · 저작권자(Copyright holder): 윤선진 (Seon-Jin Yoon)
+Copyright (c) 2026 Seon-Jin Yoon. All rights reserved. 무단 복제·수정·역공학 금지.
+
+================================================================================
+한국어 (정본)
+================================================================================
+
+이 소프트웨어("프로그램")의 저작권은 전부 윤선진(Seon-Jin Yoon, 이하 "저작자")에게
+있습니다. 프로그램을 설치하거나 실행하면 아래 조건에 동의한 것으로 봅니다. 동의하지
+않으면 설치·실행·사용하지 마십시오.
+
+1. 무료 사용 (Freeware)
+   저작자는 개인·기관이 이 프로그램의 "공식 배포본"(저작자가 배포한, 수정되지 않은
+   설치 파일·실행 파일)을 무료로 내려받아 설치하고 사용하도록 허락합니다. 사용료는
+   없습니다. 이 허락은 비독점적이며, 저작자가 언제든 철회할 수 있습니다.
+
+2. 소스 코드 비공개
+   이 프로그램은 오픈 소스가 아닙니다. 소스 코드는 저작자의 영업비밀이자 비공개
+   자료이며 제공되지 않습니다. 함께 쓰인 공개 소프트웨어(제3자 라이브러리)의 고지와
+   라이선스 전문은 설치 폴더의 THIRD-PARTY.txt 에 있으며, 그 부분에만 각 공개
+   라이선스가 적용됩니다. 그 밖의 모든 코드·리소스는 저작자의 저작물입니다.
+
+3. 수정·역공학 금지
+   다음 행위를 금지합니다.
+   (가) 프로그램 또는 그 일부를 수정·번안·개작하거나 2차적 저작물을 만드는 행위
+   (나) 역공학(reverse engineering), 디스어셈블(disassemble), 디컴파일(decompile),
+        역어셈블, 소스 코드·알고리즘·자료 구조의 복원·추출을 시도하는 행위
+        (법률이 이러한 금지를 허용하지 않는 범위는 제외)
+   (다) 자동화 도구(예: Ghidra, IDA, rea, craftanything 등)를 포함한 어떤 방법으로든
+        위 (나)를 시도하는 행위
+   (라) 저작권 표시·저작자 표시·이 계약서·내장된 고지를 제거·변경·은폐하는 행위
+   (마) 프로그램의 보호·점검 수단을 무력화·우회하는 행위
+
+4. 배포
+   수정하지 않은 "공식 배포본" 전체(설치 파일)를 무상으로 그대로 전달하는 것은
+   허용합니다. 단, 모든 저작권 표시와 이 계약서를 함께 포함해야 합니다. 프로그램을
+   수정하여 배포하거나, 유료로 판매·대여하거나, 다른 제품에 포함시키려면 저작자의
+   사전 서면 동의가 필요합니다.
+
+5. 저작권 유보
+   이 계약서로 명시적으로 허락한 것 외의 모든 권리는 저작자에게 유보됩니다. 이
+   계약서는 프로그램의 소유권이나 지식재산권을 이전하지 않으며, 사용 권한만
+   제한적으로 부여합니다.
+
+6. 의료기기 아님 · 책임 제한
+   이 프로그램은 의료기기 허가·인증을 받은 제품이 아니며, 진단·치료 목적의 의료기기가
+   아닙니다. 연구·검토·교육용 참고 자료로만 제공됩니다. 프로그램은 "있는 그대로(AS IS)"
+   제공되며, 상품성·특정 목적 적합성·비침해를 포함한 어떠한 명시적·묵시적 보증도 하지
+   않습니다. 법률이 허용하는 최대 범위에서, 저작자는 프로그램의 사용·사용 불능으로
+   생긴 어떠한 직접·간접·부수적·결과적 손해에 대해서도 책임지지 않습니다. 최종 판단의
+   책임은 사용자(및 해당 분야 전문가)에게 있습니다.
+
+7. 계약 위반 · 종료
+   이 계약을 위반하면 사용 허락은 자동으로 종료되며, 사용자는 프로그램의 모든 사본을
+   즉시 삭제해야 합니다. 저작자는 위반에 대해 법적 구제를 구할 수 있습니다.
+
+8. 준거법
+   이 계약은 대한민국 법률에 따라 해석됩니다.
+
+문의: 저작자 윤선진 (Seon-Jin Yoon)
+
+================================================================================
+ENGLISH (for reference; the Korean text above governs)
+================================================================================
+
+All copyright in this software (the "Program") belongs entirely to Seon-Jin Yoon
+(the "Author"). By installing or running the Program you agree to the terms
+below. If you do not agree, do not install, run, or use it.
+
+1. Freeware. The Author grants you a non-exclusive, revocable, royalty-free
+   license to download, install, and use the Author's official, unmodified
+   distribution (installer and executables) at no charge.
+
+2. Closed source. The Program is not open source. Its source code is the
+   Author's confidential trade secret and is not provided. Third-party open-
+   source components are listed in THIRD-PARTY.txt, and their respective open-
+   source licenses apply only to those components. All other code and resources
+   are the Author's work.
+
+3. No modification or reverse engineering. You may not modify, adapt, translate,
+   or create derivative works of the Program; and you may not reverse engineer,
+   disassemble, decompile, or otherwise attempt to derive or extract its source
+   code, algorithms, or data structures, by any means (including tools such as
+   Ghidra, IDA, rea, or craftanything), except to the extent such a prohibition
+   is not permitted by applicable law. You may not remove, alter, or conceal any
+   copyright notice, author attribution, this agreement, or any embedded notice,
+   nor circumvent any protection or integrity measure of the Program.
+
+4. Distribution. You may pass along the complete, unmodified official
+   distribution free of charge, provided all copyright notices and this
+   agreement are included. Distributing a modified version, selling or renting
+   the Program, or bundling it into another product requires the Author's prior
+   written consent.
+
+5. Reservation of rights. All rights not expressly granted here are reserved by
+   the Author. This agreement grants a limited license to use the Program and
+   transfers no ownership or intellectual-property rights.
+
+6. Not a medical device; disclaimer of warranty and liability. The Program is
+   not an approved/certified medical device and is not intended for diagnosis or
+   treatment. It is provided for research, review, and education only, "AS IS",
+   without warranty of any kind. To the maximum extent permitted by law, the
+   Author is not liable for any damages arising from use of, or inability to use,
+   the Program. The user (and the relevant qualified professional) is
+   responsible for any final judgment.
+
+7. Termination. Any breach automatically terminates this license; you must then
+   delete all copies. The Author may pursue all available legal remedies.
+
+8. Governing law. This agreement is governed by the laws of the Republic of
+   Korea.
+
+Contact: Seon-Jin Yoon (the Author).

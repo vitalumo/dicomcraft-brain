@@ -51,6 +51,9 @@ try {
         $text = [IO.File]::ReadAllText((Join-Path $PSScriptRoot $t), [Text.Encoding]::UTF8)
         [IO.File]::WriteAllText((Join-Path $stage $t), $text.Replace("`r`n", "`n").Replace("`n", "`r`n"), (New-Object Text.UTF8Encoding $true))
     }
+    # the licence (repo root) with a UTF-8 BOM and CRLF so the installer page shows Korean correctly
+    $lic = [IO.File]::ReadAllText((Join-Path $app '..\LICENSE.txt'), [Text.Encoding]::UTF8)
+    [IO.File]::WriteAllText((Join-Path $stage 'LICENSE.txt'), $lic.Replace("`r`n", "`n").Replace("`n", "`r`n"), (New-Object Text.UTF8Encoding $true))
 
     # open-source licence notice with the full licence texts (crates, Rust standard library, MinGW runtime)
     & (Join-Path $PSScriptRoot 'third-party.ps1') -Out (Join-Path $stage 'THIRD-PARTY.txt') -Cargo $cargo

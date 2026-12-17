@@ -842,3 +842,44 @@ MRI 3D tab (`app/loc3d.rs`, plain viewer too):
   Screens: `DV_TEST_NAV=<tokens> dicom-viewer <folders…> --screenshot out.png` with tokens date | site | patient |
   old | timeline | move | click<n> | q:<words> | k:<button> | f3x<n> | sbs | discs | sources;
   `DV_TEST_COBB="x1,y1,x2,y2;x3,y3,x4,y4|…"` (fractions of the image) adds Cobb measurements to pane 1.
+
+## .newdicom save format, Shift snapping, zoom-to-cursor, licence and embedded authorship (round 32, 1.18.0)
+
+- **.newdicom** (`app/newdoc.rs`): a ZIP container that saves a whole image series with everything
+  drawn on it (any modality), chosen because a ZIP is extensible (unknown entries are ignored by
+  old readers), lets the entry list and `manifest.json` be read without loading the images (central
+  directory at the end), and decompresses each entry on demand. Layout: `manifest.json` (format,
+  version, app version, author/copyright/notice, `nifti::Source` patient/study/series, view,
+  the image list, and every annotation as `roi_file::SShape`+`STag` with role and length/area),
+  `images/NNNN_name` (the original DICOM files in display order, Deflated), `preview.png` (a 256-px
+  thumbnail of the shown image). Save: `newdoc_save(vi, path)` collects the unique source files of
+  `v.stack` in order, reads their bytes, serialises all annotations on every (file, frame), writes
+  atomically via a `.part` rename. Open (`newdoc_load`, routed in `open_paths` like `.BoneQuality`):
+  reads the manifest, extracts the images to `%LOCALAPPDATA%\DicomViewer\newdicom\<stem>-<utc>\`,
+  re-adds the annotations (skipping duplicates by serialised-shape equality), scans that folder as
+  an ordinary series, and `newdoc_step` restores the saved image index and view (wl/zoom/pan/
+  rotate/flips/invert) once it is on screen. Ribbon 저장 group + file menu (save/open); installer
+  registers `.newdicom` as the program's own double-click format. Uses the `zip` crate (deflate
+  only). Tests: `newdoc::archive_round_trip_and_peek` (write → read manifest without extracting,
+  list names, read one image entry alone) and `rejects_other_zip`; the checks hook
+  `DV_TEST_NEWDOC_OUT=path` saves pane 1, verified by a save+reopen screenshot (Cobb measurement
+  returns on the extracted MR series).
+- **Shift while drawing** (`annot::snap_line` / `snap_square`, applied in `app.rs` during drag and
+  on the angle's third point): lines, angle arms, Cobb lines and arrows snap to horizontal or
+  vertical (whichever is nearer, `|dx|>=|dy|`); boxes snap to a square and ellipses to a circle
+  sized by the larger side, on the pointer's side. Images are shown with square pixels and only
+  quarter-turn rotation, so this is horizontal/vertical on screen. Test `annot::shift_snaps`.
+- **Zoom to the cursor** (`ViewerApp::zoom_about`): the Zoom tool drag and Ctrl+wheel/pinch now keep
+  the image point under the mouse fixed (`c1 = at + (c0-at)*(z/z0)`, pan adjusted), instead of
+  scaling about the pane centre — the drag uses the press origin, the wheel the hover position.
+- **Licence and embedded authorship** (`src/license.rs`, `LICENSE.txt` at repo root): proprietary
+  freeware, author 윤선진 (Seon-Jin Yoon), source closed, modification and reverse engineering
+  prohibited. `LICENSE.txt` is embedded with `include_str!` and shown in the ⓒ 라이선스 window
+  (ribbon 보기 group); `license::seal()` references the banner and writes an authorship line to the
+  audit log at start-up so the strings stay in the binary. `build.rs` adds `CompanyName`,
+  `LegalCopyright` and `LegalTrademarks` to the EXE's version resource (also fixes the NSIS
+  LegalCopyright warning); the installer shows LICENSE.txt on an agreement page with a checkbox,
+  bundles it, and sets its own version keys. Note: client-side anti-reversing cannot stop a
+  determined decompiler on a native binary; the real protection is the private source (symbols are
+  stripped) plus these legal notices. `panic = "abort"` was deliberately **not** used, because
+  `library::run_job` relies on `catch_unwind` to survive corrupt DICOM files.

@@ -462,6 +462,16 @@ impl ViewerApp {
             ui.close_menu();
             self.save_report();
         }
+        if ui.button("💽 newdicom(.newdicom)으로 저장 — 영상 + 모든 측정·주석...").on_hover_text("지금 창의 시리즈 전체를 측정·주석과 함께 한 파일(.newdicom)로 저장합니다. 어느 검사(척추 CT·MRI·뇌·X-ray …)든 담을 수 있고, 다시 열면 영상과 측정이 그대로 보입니다").clicked() {
+            ui.close_menu();
+            self.newdoc_save_dialog(self.active);
+        }
+        if ui.button("💽 newdicom 파일 열기...").clicked() {
+            ui.close_menu();
+            if let Some(p) = rfd::FileDialog::new().add_filter("newdicom", &["newdicom"]).pick_file() {
+                self.newdoc_open(&p, ctx);
+            }
+        }
         if ui.button("🧠 NIfTI(.nii.gz)로 저장 — 영상 + 측정·분석 결과...").on_hover_text("지금 창의 시리즈를 영상, 측정·ROI, 분석 결과(뇌 분석 등)와 함께 저장합니다. 파일 열기로 다시 열면 주석이 함께 보입니다").clicked() {
             ui.close_menu();
             self.cmd_export_nifti(self.active);
@@ -562,6 +572,12 @@ impl ViewerApp {
         });
         group(ui, "저장", |ui| {
             let has = !self.views[self.active].stack.is_empty();
+            if big_ex(ui, "💽", "newdicom
+저장", false, has, "지금 창의 시리즈 전체를 측정·주석과 함께 한 파일(.newdicom)로 저장합니다.
+어느 검사(척추 CT·MRI·뇌 CT·MRI·X-ray …)든 담을 수 있고, 다시 열면 영상과 측정이 그대로 보입니다.
+ZIP 기반이라 확장성이 높고, 열지 않아도 안을 들여다볼 수 있으며 메모리를 적게 씁니다.").clicked() {
+                self.newdoc_save_dialog(self.active);
+            }
             if big_ex(ui, "💾", "NIfTI
 저장", false, has, "지금 창의 시리즈를 .nii.gz로 저장합니다: 영상(HU 등 원래 값, 위치 정보) + 모든 측정·ROI·주석 + 분석 결과(CT Brain Evans·부피·출혈 등) + 라벨 영상(_brain, _roi) + 같은 내용의 .json.
 [파일] 열기로 다시 열면 주석과 Evans 선이 함께 보여, 지금 결과와 나란히 비교할 수 있습니다.").clicked() {
@@ -1849,6 +1865,9 @@ impl ViewerApp {
             }
             if big(ui, "ⓘ", "허가·인증", self.show_reg, "이 프로그램의 지표와 의료기기 허가·인증의 관계").clicked() {
                 self.show_reg = true;
+            }
+            if big(ui, "ⓒ", "라이선스", self.show_license, "저작자·저작권·사용 허가 (윤선진 / Seon-Jin Yoon)").clicked() {
+                self.show_license = true;
             }
         });
     }

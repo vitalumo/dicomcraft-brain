@@ -43,15 +43,15 @@ impl AnnTool {
     }
     pub fn tip(self) -> &'static str {
         match self {
-            AnnTool::Line => "끌어서 길이를 잽니다 (L)",
-            AnnTool::Angle => "첫 선을 끈 뒤, 세 번째 점을 클릭하면 각도가 나옵니다 (G)",
-            AnnTool::Rect => "끌어서 사각형 영역의 평균·표준편차·최소·최대·면적 (B)",
-            AnnTool::Ellipse => "끌어서 타원 영역의 평균·표준편차·최소·최대·면적 (E)",
-            AnnTool::Arrow => "끌어서 화살표를 그립니다",
+            AnnTool::Line => "끌어서 길이를 잽니다 (L)\nShift를 누른 채 끌면 수평 또는 수직(가까운 쪽)으로 곧게",
+            AnnTool::Angle => "첫 선을 끈 뒤, 세 번째 점을 클릭하면 각도가 나옵니다 (G)\nShift: 각 변을 수평 또는 수직으로",
+            AnnTool::Rect => "끌어서 사각형 영역의 평균·표준편차·최소·최대·면적 (B)\nShift를 누른 채 끌면 정사각형",
+            AnnTool::Ellipse => "끌어서 타원 영역의 평균·표준편차·최소·최대·면적 (E)\nShift를 누른 채 끌면 원",
+            AnnTool::Arrow => "끌어서 화살표를 그립니다\nShift: 수평 또는 수직으로",
             AnnTool::Text => "클릭한 곳에 글자를 씁니다 (T)",
             AnnTool::Point => "클릭한 점의 값을 표시합니다",
             AnnTool::Freehand => "끌어서 영역을 자유롭게 둘러싸면 평균·중앙값·면적이 나옵니다 (근육 ROI 등) (D)",
-            AnnTool::Cobb => "위쪽 끝 척추의 위 종판을 따라 첫 선을 끌고, 아래쪽 끝 척추의 아래 종판을 따라 둘째 선을 끌면 Cobb 각이 나옵니다.\n잰 각은 두 선(또는 수직선)이 만나는 곳에 점선 호로 표시됩니다 (C)",
+            AnnTool::Cobb => "위쪽 끝 척추의 위 종판을 따라 첫 선을 끌고, 아래쪽 끝 척추의 아래 종판을 따라 둘째 선을 끌면 Cobb 각이 나옵니다.\n잰 각은 두 선(또는 수직선)이 만나는 곳에 점선 호로 표시됩니다 (C)\nShift: 선을 수평 또는 수직으로",
         }
     }
 }
@@ -853,6 +853,27 @@ fn right_dir(p: Pos2, q: Pos2) -> Option<Vec2> {
     Some(if v.x < 0.0 || (v.x == 0.0 && v.y < 0.0) { -v } else { v })
 }
 
+/// Shift held while drawing a line (length, angle arm, Cobb line, arrow): the moving end `b` put
+/// straight across or straight down from `a`, whichever is nearer. Images are shown with square
+/// pixels and turned only by quarter turns, so this is horizontal / vertical on screen too.
+pub fn snap_line(a: Pos2, b: Pos2) -> Pos2 {
+    let d = b - a;
+    if d.x.abs() >= d.y.abs() {
+        Pos2::new(b.x, a.y)
+    } else {
+        Pos2::new(a.x, b.y)
+    }
+}
+
+/// Shift held while drawing a box or an ellipse: the moving corner `b` put so the box is a square
+/// (the ellipse a circle), as big as the larger side, on the side the pointer is.
+pub fn snap_square(a: Pos2, b: Pos2) -> Pos2 {
+    let d = b - a;
+    let s = d.x.abs().max(d.y.abs());
+    let sign = |v: f32| if v < 0.0 { -1.0 } else { 1.0 };
+    Pos2::new(a.x + s * sign(d.x), a.y + s * sign(d.y))
+}
+
 /// Cobb angle in degrees between line (a, b) and line (c, d); `(sx, sy)` = mm per pixel across /
 /// down. 0° = parallel; above 90° for severe curves (both lines taken left to right).
 pub fn cobb_deg(a: Pos2, b: Pos2, c: Pos2, d: Pos2, (sx, sy): (f64, f64)) -> Option<f64> {
@@ -1161,6 +1182,16 @@ mod tests {
         s.move_selected(Vec2::new(5.0, 0.0));
         assert!(s.hit(&key(0), Pos2::new(14.0, 5.0), 1.0).is_some());
         assert!(s.hit(&key(1), Pos2::new(14.0, 5.0), 0.5).is_none());
+    }
+
+    #[test]
+    fn shift_snaps() {
+        let a = Pos2::new(10.0, 10.0);
+        assert_eq!(snap_line(a, Pos2::new(40.0, 14.0)), Pos2::new(40.0, 10.0));
+        assert_eq!(snap_line(a, Pos2::new(7.0, -30.0)), Pos2::new(10.0, -30.0));
+        assert_eq!(snap_square(a, Pos2::new(30.0, 15.0)), Pos2::new(30.0, 30.0));
+        assert_eq!(snap_square(a, Pos2::new(4.0, 30.0)), Pos2::new(-10.0, 30.0));
+        assert_eq!(snap_square(a, Pos2::new(-5.0, 2.0)), Pos2::new(-5.0, -5.0));
     }
 
     #[test]

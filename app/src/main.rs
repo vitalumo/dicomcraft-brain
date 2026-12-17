@@ -16,6 +16,7 @@ mod vessel;
 mod volprops;
 mod xray;
 mod library;
+mod license;
 mod multimodal;
 mod nifti;
 mod phantom;
@@ -48,6 +49,7 @@ fn main() {
         }
         eprintln!("{msg}");
     }));
+    license::seal();
 
     let args: Vec<String> = std::env::args().skip(1).collect();
     let mut screenshot: Option<PathBuf> = None;
