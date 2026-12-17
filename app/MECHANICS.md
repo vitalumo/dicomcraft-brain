@@ -908,3 +908,21 @@ MRI 3D tab (`app/loc3d.rs`, plain viewer too):
   (`app.rs`), the EXE version resource (`build.rs` LegalTrademarks/Comments), `notice-ko.txt` and
   `README-ko.txt`. Copyright is still reserved by Seon-Jin Yoon; it remains freeware; the honest
   AI/open-source attribution (`license::MADE_WITH`) is unchanged.
+
+## In-app update (GitHub Releases) and optional code signing (round 35, 1.19.0)
+
+- **Update check** (`app/update.rs`): on start-up (persisted `update_auto`, default on; off in demo/
+  screenshot runs) and via 도움말 > 🔄 업데이트, the app GETs the latest GitHub Release of
+  `hospital-better/dicomcraft-neurospine`, compares `tag_name` with `CARGO_PKG_VERSION` (numeric,
+  leading `v` ignored), and if newer shows the version, size, release notes and [지금 업데이트].
+  Clicking downloads the `*Setup*.exe` asset, verifies SHA-256 against the `*.sha256.txt` asset (if
+  present), then `ShellExecuteW`s the installer (UAC via its manifest) and exits. No HTTP crate: the
+  request and download run through Windows' built-in `curl.exe` (Schannel), the hash through
+  `certutil`; a generic User-Agent and no patient/user data are sent. A missing release (404) is
+  treated as "up to date". Checks run in background threads via an mpsc channel drained in
+  `update_poll`. Test `update::tests::version_compare`; preview hook `DV_TEST_UPDATE=1`.
+- **Code signing** (`installer/build-installer.ps1`): optional Authenticode signing of both exes and
+  the installer with `signtool` (`/fd SHA256 /tr <ts> /td SHA256`), configured by env
+  (`DV_SIGN_PFX`+`DV_SIGN_PASS`, or `DV_SIGN_SHA1` thumbprint, or `DV_SIGN_ARGS` for Azure Trusted
+  Signing; `DV_SIGN_TS` timestamp URL, `DV_SIGNTOOL` path). No-op when unset. A valid signature
+  removes the SmartScreen "unknown publisher" warning on both the installer and auto-updates.

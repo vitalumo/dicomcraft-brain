@@ -1,6 +1,6 @@
 [package]
 name = "dicom-viewer"
-version = "1.18.0"
+version = "1.19.0"
 edition = "2021"
 description = "Dicomcraft-neurospine: a DICOM viewer with an optional quantitative MRI/neuro-spine analysis module"
 build = "build.rs"
