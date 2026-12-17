@@ -1,4 +1,4 @@
-﻿# Builds the Windows installer: dist\DicomViewer-Setup-<version>.exe
+﻿# Builds the Windows installer: dist\Dicomcraft-neurospine-Setup-<version>.exe
 #   1. release build with the analysis module          -> dicom-viewer.exe
 #   2. release build without it (--no-default-features) -> dicom-viewer-basic.exe
 #   3. licence notice with full texts (third-party.ps1)  -> THIRD-PARTY.txt
@@ -60,11 +60,11 @@ try {
 
     $dist = Join-Path $app 'dist'
     New-Item -ItemType Directory $dist -Force | Out-Null
-    $out = Join-Path $dist "DicomViewer-Setup-$version.exe"
+    $out = Join-Path $dist "Dicomcraft-neurospine-Setup-$version.exe"
     & $makensis /V2 /INPUTCHARSET UTF8 "/DVERSION=$version" "/DSTAGE=$stage" "/DOUTFILE=$out" (Join-Path $PSScriptRoot 'DicomViewer.nsi')
     if ($LASTEXITCODE -ne 0) { throw 'makensis failed' }
     $hash = (Get-FileHash $out -Algorithm SHA256).Hash
-    "$hash  DicomViewer-Setup-$version.exe" | Out-File (Join-Path $dist "DicomViewer-Setup-$version.sha256.txt") -Encoding ascii
+    "$hash  Dicomcraft-neurospine-Setup-$version.exe" | Out-File (Join-Path $dist "Dicomcraft-neurospine-Setup-$version.sha256.txt") -Encoding ascii
     Write-Host "완료: $out"
     Write-Host "SHA-256: $hash"
 }

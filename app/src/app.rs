@@ -897,7 +897,7 @@ impl ViewerApp {
             return;
         };
         let mut s = format!(
-            "DICOM 뷰어 문제 목록\n읽은 영상 파일: {}  실패: {}  건너뜀(DICOM 아님): {}\n\n",
+            "Dicomcraft-neurospine 문제 목록\n읽은 영상 파일: {}  실패: {}  건너뜀(DICOM 아님): {}\n\n",
             self.lib.ok_files, self.lib.failed_files, self.lib.skipped
         );
         for p in &self.lib.problems {
@@ -2194,9 +2194,11 @@ impl ViewerApp {
     fn license_window(&mut self, ctx: &egui::Context) {
         let mut open = self.show_license;
         egui::Window::new("ⓒ 저작권 · 라이선스").open(&mut open).default_width(600.0).show(ctx, |ui| {
-            ui.label(RichText::new(format!("DICOM 뷰어 {}", env!("CARGO_PKG_VERSION"))).strong().size(16.0));
+            ui.label(RichText::new(format!("{} {}", crate::license::APP_NAME, env!("CARGO_PKG_VERSION"))).strong().size(16.0));
             ui.label(RichText::new(format!("저작자(Author): {}", crate::license::AUTHOR)).strong());
             ui.label(crate::license::COPYRIGHT);
+            ui.add_space(4.0);
+            ui.label(RichText::new(crate::license::MADE_WITH).small().color(Color32::from_gray(205)));
             ui.add_space(4.0);
             ui.label(RichText::new("독점 프리웨어입니다. 무료로 쓸 수 있으나 소스 코드는 비공개이며, 수정·역공학·디컴파일·디스어셈블은 금지됩니다.").color(Color32::from_rgb(240, 200, 120)));
             ui.add_space(6.0);
@@ -4096,18 +4098,6 @@ impl ViewerApp {
     }
 }
 
-/// The original stores received images under `ImagePath=` in `PacsPlus.ini` ([Local] section).
-fn pacsplus_image_dir() -> Option<PathBuf> {
-    let ini = std::path::Path::new("C:\\PACSPLUS\\PPW 5.1\\PacsPlus.ini");
-    let bytes = std::fs::read(ini).ok()?;
-    let text = String::from_utf8_lossy(&bytes);
-    let dir = text
-        .lines()
-        .find_map(|l| l.trim().strip_prefix("ImagePath="))
-        .map(|s| PathBuf::from(s.trim()))
-        .unwrap_or_else(|| PathBuf::from("C:\\PACSPLUS\\PPW 5.1\\Image"));
-    dir.is_dir().then_some(dir)
-}
 
 /// Vertical colour scale on the right edge of a pane.
 fn draw_color_bar(p: &egui::Painter, rect: Rect, cmap: Colormap, lo: f64, hi: f64, kind: MapKind) {

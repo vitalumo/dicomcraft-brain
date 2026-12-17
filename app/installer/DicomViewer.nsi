@@ -13,10 +13,10 @@ SetCompressor /SOLID lzma
   !error "STAGE (folder with the files to install) is required"
 !endif
 !ifndef OUTFILE
-  !define OUTFILE "DicomViewer-Setup-${VERSION}.exe"
+  !define OUTFILE "Dicomcraft-neurospine-Setup-${VERSION}.exe"
 !endif
 
-!define APPNAME "DICOM 뷰어"
+!define APPNAME "Dicomcraft-neurospine"
 !define APPKEY "DicomViewer"
 !define EXE "dicom-viewer.exe"
 !define EXE_BASIC "dicom-viewer-basic.exe"
@@ -34,11 +34,11 @@ RequestExecutionLevel admin
 BrandingText "${APPNAME} ${VERSION}"
 
 VIProductVersion "${VERSION}.0"
-VIAddVersionKey /LANG=1042 "ProductName" "DICOM Viewer"
+VIAddVersionKey /LANG=1042 "ProductName" "Dicomcraft-neurospine"
 VIAddVersionKey /LANG=1042 "CompanyName" "Seon-Jin Yoon"
 VIAddVersionKey /LANG=1042 "LegalCopyright" "Copyright (C) 2026 Seon-Jin Yoon. All rights reserved."
 VIAddVersionKey /LANG=1042 "LegalTrademarks" "Proprietary. No reverse engineering or modification."
-VIAddVersionKey /LANG=1042 "FileDescription" "DICOM Viewer Setup"
+VIAddVersionKey /LANG=1042 "FileDescription" "Dicomcraft-neurospine Setup"
 VIAddVersionKey /LANG=1042 "FileVersion" "${VERSION}"
 VIAddVersionKey /LANG=1042 "ProductVersion" "${VERSION}"
 VIAddVersionKey /LANG=1042 "Comments" "Not a certified medical device. Analysis module for research use."
@@ -140,7 +140,7 @@ Section ".dcm 파일 '연결 프로그램'에 추가" SecAssoc
   WriteRegStr HKLM "Software\Classes\Applications\${EXE}\shell\open\command" "" '"$INSTDIR\${EXE}" --folder-of "%1"'
   WriteRegStr HKLM "Software\Classes\Applications\${EXE}\SupportedTypes" ".dcm" ""
   ; .newdicom is this program's own save format: open it directly on double-click
-  WriteRegStr HKLM "Software\Classes\${APPKEY}.newdicom" "" "DICOM 뷰어 저장본"
+  WriteRegStr HKLM "Software\Classes\${APPKEY}.newdicom" "" "Dicomcraft-neurospine 저장본"
   WriteRegStr HKLM "Software\Classes\${APPKEY}.newdicom\DefaultIcon" "" "$INSTDIR\app.ico"
   WriteRegStr HKLM "Software\Classes\${APPKEY}.newdicom\shell\open\command" "" '"$INSTDIR\${EXE}" "%1"'
   WriteRegStr HKLM "Software\Classes\.newdicom" "" "${APPKEY}.newdicom"
@@ -148,18 +148,18 @@ Section ".dcm 파일 '연결 프로그램'에 추가" SecAssoc
   System::Call 'shell32::SHChangeNotify(i 0x08000000, i 0, p 0, p 0)'
 SectionEnd
 
-Section "탐색기 오른쪽 클릭 메뉴 'DICOM 뷰어로 열기'" SecMenu
+Section "탐색기 오른쪽 클릭 메뉴 'Dicomcraft-neurospine으로 열기'" SecMenu
   ; Folder: reads every DICOM file inside (sub-folders too).
-  WriteRegStr HKLM "Software\Classes\Directory\shell\${APPKEY}" "" "DICOM 뷰어로 열기"
+  WriteRegStr HKLM "Software\Classes\Directory\shell\${APPKEY}" "" "Dicomcraft-neurospine으로 열기"
   WriteRegStr HKLM "Software\Classes\Directory\shell\${APPKEY}" "Icon" "$INSTDIR\app.ico"
   WriteRegStr HKLM "Software\Classes\Directory\shell\${APPKEY}" "MultiSelectModel" "Player"
   WriteRegStr HKLM "Software\Classes\Directory\shell\${APPKEY}\command" "" '"$INSTDIR\${EXE}" "%1"'
   ; Empty space inside an open folder: that folder.
-  WriteRegStr HKLM "Software\Classes\Directory\Background\shell\${APPKEY}" "" "이 폴더를 DICOM 뷰어로 열기"
+  WriteRegStr HKLM "Software\Classes\Directory\Background\shell\${APPKEY}" "" "이 폴더를 Dicomcraft-neurospine으로 열기"
   WriteRegStr HKLM "Software\Classes\Directory\Background\shell\${APPKEY}" "Icon" "$INSTDIR\app.ico"
   WriteRegStr HKLM "Software\Classes\Directory\Background\shell\${APPKEY}\command" "" '"$INSTDIR\${EXE}" "%V"'
   ; Any file (DICOM files often have no extension): the file plus every DICOM file beside it.
-  WriteRegStr HKLM "Software\Classes\*\shell\${APPKEY}" "" "DICOM 뷰어로 열기 (폴더 전체)"
+  WriteRegStr HKLM "Software\Classes\*\shell\${APPKEY}" "" "Dicomcraft-neurospine으로 열기 (폴더 전체)"
   WriteRegStr HKLM "Software\Classes\*\shell\${APPKEY}" "Icon" "$INSTDIR\app.ico"
   WriteRegStr HKLM "Software\Classes\*\shell\${APPKEY}" "MultiSelectModel" "Player"
   WriteRegStr HKLM "Software\Classes\*\shell\${APPKEY}\command" "" '"$INSTDIR\${EXE}" --folder-of "%1"'
@@ -169,7 +169,7 @@ SectionEnd
 LangString DESC_MAIN 1042 "뷰어 본체 (필수). 분석 모듈(컬러 맵·정량 패널, 연구용)이 들어 있으며 보기 메뉴에서 끌 수 있습니다."
 LangString DESC_BASIC 1042 "분석 모듈을 아예 빼고 만든 기본 뷰어를 함께 설치합니다 (일반 PACS 뷰어 기능만)."
 LangString DESC_DESKTOP 1042 "바탕 화면에 바로 가기를 만듭니다."
-LangString DESC_MENU 1042 "탐색기에서 폴더나 DICOM 파일을 오른쪽 클릭 > [DICOM 뷰어로 열기]로 그 폴더의 영상을 모두 읽습니다. 여러 개를 고르거나 다시 열면 이미 열린 창에 함께 모입니다."
+LangString DESC_MENU 1042 "탐색기에서 폴더나 DICOM 파일을 오른쪽 클릭 > [Dicomcraft-neurospine으로 열기]로 그 폴더의 영상을 모두 읽습니다. 여러 개를 고르거나 다시 열면 이미 열린 창에 함께 모입니다."
 LangString DESC_ASSOC 1042 "탐색기에서 .dcm 파일을 오른쪽 클릭 > 연결 프로그램에 이 뷰어가 나오게 합니다. 기존 기본 프로그램은 바꾸지 않습니다."
 !insertmacro MUI_FUNCTION_DESCRIPTION_BEGIN
   !insertmacro MUI_DESCRIPTION_TEXT ${SecMain} $(DESC_MAIN)

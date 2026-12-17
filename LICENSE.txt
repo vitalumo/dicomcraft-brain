@@ -1,7 +1,10 @@
-DICOM 뷰어 (DICOM Viewer) — 사용 허가 계약서 / END-USER LICENSE AGREEMENT
+Dicomcraft-neurospine — 사용 허가 계약서 / END-USER LICENSE AGREEMENT
 
 저작자(Author) · 저작권자(Copyright holder): 윤선진 (Seon-Jin Yoon)
 Copyright (c) 2026 Seon-Jin Yoon. All rights reserved. 무단 복제·수정·역공학 금지.
+이 소프트웨어는 윤선진(Seon-Jin Yoon)이 인공지능(AI)을 실행하여 여러 오픈소스 소프트웨어를 융합·활용해 만들었습니다.
+포함된 오픈소스의 저작권과 라이선스는 THIRD-PARTY.txt 에 있습니다. (This software was built by Seon-Jin Yoon by
+running AI to combine and build upon open-source software; see THIRD-PARTY.txt for their licences.)
 
 ================================================================================
 한국어 (정본)

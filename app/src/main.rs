@@ -167,7 +167,7 @@ fn main() {
     let single::Request { paths: open, focus } = req;
 
     let mut viewport = egui::ViewportBuilder::default()
-        .with_title(format!("DICOM 뷰어 {}", env!("CARGO_PKG_VERSION")))
+        .with_title(format!("{} {}", license::APP_NAME, env!("CARGO_PKG_VERSION")))
         .with_inner_size([1360.0, 860.0])
         .with_min_inner_size([800.0, 520.0]);
     if let Ok(img) = image::load_from_memory(include_bytes!("../installer/app.png")) {
@@ -190,7 +190,7 @@ fn main() {
     }
     let options = eframe::NativeOptions { viewport, persistence_path, persist_window: screenshot.is_none(), ..Default::default() };
     let result = eframe::run_native(
-        "DICOM 뷰어",
+        license::APP_NAME,
         options,
         Box::new(move |cc| {
             let mut app = app::ViewerApp::new(cc, open, screenshot, layout, active);

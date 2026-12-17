@@ -883,3 +883,18 @@ MRI 3D tab (`app/loc3d.rs`, plain viewer too):
   determined decompiler on a native binary; the real protection is the private source (symbols are
   stripped) plus these legal notices. `panic = "abort"` was deliberately **not** used, because
   `library::run_job` relies on `catch_unwind` to survive corrupt DICOM files.
+
+## Renamed to Dicomcraft-neurospine; honest AI/open-source attribution; PACSPLUS button removed (round 33, 1.18.0)
+
+- **Product name** is now **Dicomcraft-neurospine** (`license::APP_NAME`), shown in the window title
+  (`main.rs`), the ⓒ licence window and problem-report header (`app.rs`), the EXE version resource
+  (`build.rs` ProductName/FileDescription), and the installer (NSIS `APPNAME`, product/file-
+  description keys, right-click menu labels, and the setup filename `Dicomcraft-neurospine-Setup-
+  <ver>.exe` in `build-installer.ps1`). Internal identifiers are kept for compatibility so existing
+  users keep their data: the executable is still `dicom-viewer.exe`, the data folder is still
+  `%LOCALAPPDATA%\DicomViewer`, and the registry key/uninstall entry is still `DicomViewer`.
+- **Honest attribution** (`license::MADE_WITH`, LICENSE.txt, notice-ko.txt, README-ko.txt, the ⓒ
+  licence window): states that Seon-Jin Yoon built the software by running AI (LLMs) to combine and
+  build upon open-source components, whose licences are in THIRD-PARTY.txt.
+- **PACSPLUS** quick-open button and file-menu entry removed (ribbon 열기 group / file menu), and the
+  `pacsplus_image_dir` helper (which read `C:\PACSPLUS\PPW 5.1\PacsPlus.ini`) deleted.

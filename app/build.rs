@@ -39,8 +39,8 @@ BEGIN
   BEGIN
     BLOCK "040904B0"
     BEGIN
-      VALUE "FileDescription", "DICOM Viewer"
-      VALUE "ProductName", "DICOM Viewer"
+      VALUE "FileDescription", "Dicomcraft-neurospine"
+      VALUE "ProductName", "Dicomcraft-neurospine"
       VALUE "FileVersion", "{v}"
       VALUE "ProductVersion", "{v}"
       VALUE "OriginalFilename", "dicom-viewer.exe"

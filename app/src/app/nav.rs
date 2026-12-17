@@ -350,7 +350,7 @@ impl ViewerApp {
         if demo {
             ui.add_space(4.0);
             ui.label(
-                RichText::new("파일이나 폴더를 이 창으로 끌어다 놓거나\n위의 [폴더 열기]를 누르세요.\n탐색기에서 폴더·파일을 오른쪽 클릭 → [DICOM 뷰어로 열기]도 됩니다.\n아래는 연습용 예시 영상입니다.")
+                RichText::new("파일이나 폴더를 이 창으로 끌어다 놓거나\n위의 [폴더 열기]를 누르세요.\n탐색기에서 폴더·파일을 오른쪽 클릭 → [Dicomcraft-neurospine으로 열기]도 됩니다.\n아래는 연습용 예시 영상입니다.")
                     .color(Color32::from_rgb(170, 190, 210)),
             );
         }
